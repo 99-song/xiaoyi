@@ -18,7 +18,6 @@
 
 ![家人近况：近期生活、最近心情和报告入口](sample/family.png)
 
-
 ### 管理员账户
 
 ![用户管理：家庭筛选、用户资料与陪伴配置](sample/admin.png)
@@ -64,16 +63,6 @@ docker load -i ../xiaoyi/images/xiaoyi_images_v1.tar
 docker image inspect frontend:v1 backend:v1 asr:v1 llm:v1 tts:v1 emotion:v1 \
   redis:v1 elasticsearch:v1 milvus:v1 etcd:v1 minio:v1 >/dev/null
 ```
-
-### llama.cpp 运行库
-
-迁移时需复制 `llm/runtime/` 中的 `llama-server` 和配套动态库。缺少时准备兼容的 llama.cpp 源码、CMake、C++ 编译器和 CUDA Toolkit，再执行：
-
-```bash
-bash llm/build_gguf_runtime.sh /实际路径/llama.cpp
-```
-
-构建脚本按 CUDA 架构86配置，其他显卡需调整；构建信息见 `llm/runtime/BUILD_INFO.txt`。
 
 ## 2. 配置
 
@@ -156,38 +145,6 @@ docker compose exec backend python -m tools.init_infrastructure
 ```
 
 该命令检查 Redis、情绪索引和 Milvus 连接，不删除数据。
-
-## 5. 更新、备份与迁移
-
-修改前端后刷新浏览器。后端依赖统一放在 `backend/requirements.txt`；按实际修改执行：
-
-```bash
-# 仅修改后端代码
-docker compose restart backend
-
-# 修改后端依赖时，先构建镜像
-docker compose build backend
-
-# 修改挂载、环境变量、GPU 或更新镜像后，更新对应服务
-docker compose up -d --no-deps --pull never backend
-```
-
-按需更新对应服务，避免无关的模型重载。完整备份需要包含：
-
-- `backend/db_data/`：SQLite、聊天音频、参考音色及头像；复制前先停止后端，或使用 SQLite 在线备份。
-- `xiaoyi_redis_data`、`xiaoyi_elasticsearch_data`、`xiaoyi_etcd_data`、`xiaoyi_minio_data`、`xiaoyi_milvus_data` 五个数据卷。卷名前缀随 Compose 项目名变化，Milvus 相关三个卷应一致地备份恢复。
-- 项目代码、模型文件或软链接目标，以及 `llm/runtime/`。
-
-迁移镜像：
-
-```bash
-mkdir -p ../xiaoyi_migration/images
-docker save frontend:v1 backend:v1 emotion:v1 llm:v1 asr:v1 tts:v1 \
-  redis:v1 elasticsearch:v1 milvus:v1 etcd:v1 minio:v1 \
-  -o ../xiaoyi_migration/images/xiaoyi_images_v1.tar
-```
-
-新设备导入镜像、恢复目录与数据卷，重新检查挂载、GPU 和访问地址后启动。`docker compose down` 保留命名卷；**不要执行 `docker compose down -v`，它会删除数据卷。**
 
 ## 引用与致谢
 
