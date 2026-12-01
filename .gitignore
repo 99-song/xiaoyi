@@ -11,5 +11,5 @@ images/
 
 # 忽略所有缓存目录（如果你还想忽略其他名为 cache 的目录）
 **/cache/
-# # Locally built GGUF CUDA runtime
-# llm/runtime/
+# Locally built GGUF CUDA runtime
+llm/runtime/
