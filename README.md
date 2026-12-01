@@ -72,8 +72,6 @@ docker compose ps -a
 docker compose logs -f --tail=100 backend asr llm tts emotion embedding
 ```
 
-首次启动等待模型加载；数据卷、业务表与情绪索引自动初始化。`Ctrl+C` 仅退出日志查看。
-
 
 | 服务        | 访问地址或主要接口                     |
 | ----------- | -------------------------------------- |
@@ -86,12 +84,6 @@ docker compose logs -f --tail=100 backend asr llm tts emotion embedding
 
 Embedding、Redis、Elasticsearch、Milvus、etcd 和 MinIO 仅通过内部网络访问，不发布宿主机端口。
 
-全新数据库会创建管理员，分配10位数字账号和随机初始密码。仅首次创建时可从后端日志查看：
-
-```bash
-docker compose logs backend | rg '已初始化系统管理员'
-```
-
 ## 3. 运行检查与常见问题
 
 ```bash
@@ -101,8 +93,6 @@ curl -fsS http://127.0.0.1:8000/health
 curl -fsS http://127.0.0.1:8001/health
 docker compose logs --tail=100 backend asr llm tts emotion embedding
 ```
-
-健康检查通过后，完成一次录音与回复播放，确认整条链路可用。接口文档见后端 `/docs`。
 
 
 | 现象               | 检查项                                                         |
@@ -115,21 +105,12 @@ docker compose logs --tail=100 backend asr llm tts emotion embedding
 | 模型或运行库不存在 | 挂载源路径、软链接目标、GGUF 文件、GGUF 模型目录下的`runtime/` |
 | 近况或检索暂未更新 | 新聊天是否完成、自动分析间隔、Embedding/Milvus/ES 状态         |
 
-需要单独核对基础服务时执行：
-
-```bash
-docker compose exec backend python -m tools.init_infrastructure
-```
-
-该命令检查 Redis、情绪索引和 Milvus 连接，不删除数据。
-
 ## 4.引用与致谢
 
 本项目的模型与推理实现基于以下上游项目，使用和分发时请遵循各自许可证及模型使用条款：
 
-- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)：语音识别与强制对齐。
-- [emotion2vec](https://github.com/ddlBoJack/emotion2vec)：语音情绪识别。
+- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)：语音识别。
+- [emotion2vec](https://github.com/ddlBoJack/emotion2vec)：情绪识别。
 - [CosyVoice](https://github.com/QwenAudio/CosyVoice)：语音合成。
-- [Qwen3-Embedding](https://github.com/QwenLM/Qwen3-Embedding)：本地语义向量。
-- [Qwen3.8-27B](https://www.modelscope.cn/models/Qwen/Qwen3.8-27B)：原始模型，Qwen 团队开发。
-- [Qwen3.8-27B-Q4_K_M-GGUF](https://www.modelscope.cn/models/Abiray/Qwen3.8-27B-Q4_K_M-GGUF)：使用的 GGUF 量化模型，Abiray 发布。
+- [Qwen3-Embedding](https://github.com/QwenLM/Qwen3-Embedding)：语义向量。
+- [Qwen3.8-27B-Q4_K_M-GGUF](https://www.modelscope.cn/models/Abiray/Qwen3.8-27B-Q4_K_M-GGUF)：使用的 GGUF 量化模型。
