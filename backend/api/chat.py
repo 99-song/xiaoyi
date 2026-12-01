@@ -1,4 +1,5 @@
 import os
+import asyncio
 import urllib.parse
 import uuid
 from typing import Optional
@@ -50,16 +51,19 @@ def create_chat_router(context, auth_dependencies) -> APIRouter:
                 content={"error": "无法识别语音内容，请重试。", "session_id": session_id},
                 status_code=400,
             )
-        user_emotion = await analyze_user_emotion(
-            context.emotion_service, user_wav_path, session_id
+        emotion_result = await analyze_user_emotion(
+            context.emotion_service, user_wav_path, session_id, details=True
         )
+        user_emotion = emotion_result.get("emotion", "未知")
         reply_result, reply_text = await generate_reply(
             context.llm_service, user_text, user_emotion, session_id,
             user_wav_path, assistant_wav_path, user["id"],
         )
-        instruct_text = await generate_reply_emotion(
-            context.llm_service, user_text, user_emotion, user["id"], session_id
-        )
+        instruct_text = getattr(reply_result, 'voice_instruction', None)
+        if not instruct_text:
+            instruct_text = await generate_reply_emotion(
+                context.llm_service, user_text, user_emotion, user["id"], session_id
+            )
         tts_audio = await synthesize_reply(
             context.tts_service, context.voice_prompt_manager, reply_text,
             instruct_text, user["id"], session_id,
@@ -69,9 +73,20 @@ def create_chat_router(context, auth_dependencies) -> APIRouter:
 
         assistant_emotion = extract_assistant_emotion(instruct_text, session_id)
         if reply_result.message_id is not None:
+            context.session_manager.complete_user_emotion(
+                reply_result.message_id, session_id, user_emotion, emotion_result.get("confidence"),
+                user_message_id=reply_result.user_message_id
+            )
             context.session_manager.update_session_emotion(
                 reply_result.message_id, assistant_emotion
             )
+
+        if context.companion_service is not None and reply_result.message_id is not None and reply_result.user_message_id is not None and getattr(reply_result, 'support', None):
+            try:
+                await asyncio.to_thread(context.companion_service.record, user['id'], session_id,
+                                        reply_result.user_message_id, reply_result.message_id, reply_result.support)
+            except Exception as exc:
+                logger.warning(f'[{session_id}] 陪伴状态保存失败，语音继续返回: {type(exc).__name__}')
 
         encoded_emotion = urllib.parse.quote(assistant_emotion) if assistant_emotion else ""
         return Response(

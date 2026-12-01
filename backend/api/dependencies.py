@@ -36,10 +36,16 @@ class AuthDependencies:
             return user
 
         def require_chat_user(user: dict = Depends(get_current_user)) -> dict:
-            if user["is_admin"]:
-                raise HTTPException(status_code=403, detail="管理员账号仅用于用户管理")
+            if user["is_admin"] or user.get("account_type", "parent") != "parent":
+                raise HTTPException(status_code=403, detail="此接口仅供陪伴账户使用")
             return user
 
+        def require_family(user: dict = Depends(get_current_user)) -> dict:
+            if user['is_admin'] or user.get('account_type', 'parent') != 'family':
+                raise HTTPException(status_code=403, detail='需要家属账户')
+            return user
+
+        self.require_family = require_family
         self.get_token = get_token
         self.get_current_user = get_current_user
         self.require_admin = require_admin

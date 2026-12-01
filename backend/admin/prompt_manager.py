@@ -2,23 +2,25 @@ import json
 import re
 import sqlite3
 from typing import Optional
+from pathlib import Path
+from .builtin_prompts import BUILTIN_PROMPTS, DEFAULT_ROLE, DEFAULT_EMOTION
 
 
 class PromptManager:
     RESERVED_TYPES = {"emotion_detection"}
     TYPE_PATTERN = re.compile(r"^[\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9 _-]{0,49}$")
 
-    def __init__(self, db_path: str, prompt_path: str, default_role: str = "old_people", default_system_prompt: str = "emotion_detection"):
+    def __init__(self, db_path: str, prompt_path: str, default_role: str = DEFAULT_ROLE, default_system_prompt: str = DEFAULT_EMOTION):
         self.db_path = db_path
         self.prompt_path = prompt_path
         self.default_role = default_role
         self.default_system_prompt = default_system_prompt
         self._init_prompt_table()
-        self._init_user_role_column()
         if not self.get_prompt(default_role):
             self.default_role = self._first_prompt_type("role_prompts")
         if not self.get_system_prompt(default_system_prompt):
             self.default_system_prompt = self._first_prompt_type("system_prompts")
+        self._init_user_role_column()
 
     def _first_prompt_type(self, table: str) -> str:
         with self._connect() as conn:
@@ -50,6 +52,8 @@ class PromptManager:
 
     def _read_seed_file(self) -> list[dict]:
         prompts = []
+        if not Path(self.prompt_path).is_file():
+            return prompts
         with open(self.prompt_path, "r", encoding="utf-8") as file:
             for line_number, line in enumerate(file, start=1):
                 if not line.strip():
@@ -116,6 +120,13 @@ class PromptManager:
                         f"INSERT INTO {table} (type, content) VALUES (?, ?)",
                         (item["type"], item["content"]),
                     )
+
+            conn.execute('CREATE TABLE IF NOT EXISTS prompt_migrations (name TEXT PRIMARY KEY)')
+            if not conn.execute("SELECT 1 FROM prompt_migrations WHERE name='companion_defaults_v1'").fetchone():
+                for item in BUILTIN_PROMPTS:
+                    table = 'role_prompts' if item['category'] == 'role' else 'system_prompts'
+                    conn.execute(f'INSERT OR IGNORE INTO {table}(type,content) VALUES(?,?)', (item['type'], item['content']))
+                conn.execute("INSERT INTO prompt_migrations VALUES('companion_defaults_v1')")
 
     def list_prompts(self) -> list[dict]:
         with self._connect() as conn:
@@ -298,7 +309,7 @@ class PromptManager:
                 "SELECT 1 FROM system_prompts WHERE type = ?", (prompt_type,)
             ).fetchone()
             if not prompt:
-                raise ValueError("情绪判断提示词不存在或不可分配")
+                raise ValueError("情绪感知规则不存在或不可分配")
             cursor = conn.execute(
                 "UPDATE users SET emotion_prompt_type = ? WHERE id = ?", (prompt_type, user_id)
             )

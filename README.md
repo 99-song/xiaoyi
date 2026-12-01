@@ -1,228 +1,201 @@
 # AI 心灵引航员
 
-## 界面预览
+面向父母与子女的本地情感陪伴系统。父母进行自然的语音交流，子女查看家人近况、对话印象和心情回顾，管理员统一管理账号、家庭、角色、音色与提示词。
 
-![前端界面示例 1](sample/1.png)
+语音链路：**ASR → emotion2vec → 本地 LLM → CosyVoice TTS**。FastAPI 与 SQLite 承载业务，Redis 管理登录会话，Elasticsearch 提供情绪统计，Milvus 配合本地 Embedding 检索历史记忆。前端使用 HTML、CSS 和原生 JavaScript，无需构建。
 
-![前端界面示例 2](sample/2.png)
+## 核心界面
 
-![前端界面示例 3](sample/3.png)
+### 账号登录
 
-![前端界面示例 4](sample/4.png)
+![登录：10位数字账号与头像](sample/login.png)
 
-![前端界面示例 5](sample/5.png)
+### 陪伴用户
 
-![前端界面示例 6](sample/6.png)
+![陪伴对话：会话记录、语音交流与陪伴偏好](sample/companion.png)
 
-本地部署的多用户语音对话系统，支持语音识别、情感识别、角色化回复、参考音色合成和会话历史。管理员可管理用户，并为用户分配角色、情绪判断提示词和音色。
+### 家属账户
 
-处理流程：浏览器录音 → ASR / 情感识别 → 本地 LLM → TTS → 播放回复、保存历史。
+![家人近况：近期生活、最近心情和报告入口](sample/family.png)
 
-## 1. 部署准备
 
-需要 Linux、Docker Engine、Compose V2、NVIDIA 驱动及 NVIDIA Container Toolkit。准备足够的显存和磁盘空间，磁盘需同时容纳模型、镜像归档和导入后的镜像。
+### 管理员账户
 
-```bash
-docker version
-docker compose version
-nvidia-smi
-df -h
-```
+![用户管理：家庭筛选、用户资料与陪伴配置](sample/admin.png)
 
-将完整项目复制或克隆到新设备。以下命令均在项目根目录 `xiaoyi/` 执行，迁移包放在同级的 `xiaoyi_migration/`。镜像不能代替宿主机挂载的项目代码。
+## 1. Linux 部署
 
-## 2. 下载模型和导入镜像
+模型与镜像
 
-模型下载页面：[Songsongme/xiaoyi](https://www.modelscope.cn/datasets/Songsongme/xiaoyi)。
+- 模型资源：[Songsongme/xiaoyi](https://www.modelscope.cn/datasets/Songsongme/xiaoyi)。
+- 镜像资源：[Songsongme/xiaoxi_images](https://www.modelscope.cn/datasets/Songsongme/xiaoxi_images)。
 
-Docker 镜像资源：[Songsongme/xiaoxi_images](https://www.modelscope.cn/datasets/Songsongme/xiaoxi_images)。
+ModelScope 下载：
 
 ```bash
-python -m pip install -U modelscope
-mkdir -p ../xiaoyi_migration/models ../xiaoyi_migration/images model
-
-modelscope download --dataset Songsongme/xiaoyi \
-  --local_dir ../xiaoyi_migration/models
-modelscope download --dataset Songsongme/xiaoxi_images \
-  --local_dir ../xiaoyi_migration/images
-
-find ../xiaoyi_migration -maxdepth 3 -type f | head -80
+pip install modelscope
+mkdir -p ../xiaoyi/models ../xiaoyi/images
+modelscope download --dataset Songsongme/xiaoyi --local_dir ../xiaoyi/models
+modelscope download --dataset Songsongme/xiaoxi_images --local_dir ../xiaoyi/images
 ```
 
-这两个公开地址分别用于下载模型和镜像归档。先检查实际下载结构；若模型包含顶层 `model/`，执行：
-
-```bash
-rsync -avP ../xiaoyi_migration/models/model/ ./model/
-```
-
-若下载目录直接包含各模型文件夹，则改用 `../xiaoyi_migration/models/` 作为源目录。压缩包需先检查内容并解压，避免出现 `model/model/`。最终结构应为：
+检查下载：
 
 ```text
 model/
 ├── Qwen3-ASR/
 ├── Qwen3-ForcedAligner-0.6B/
-├── Qwen3-1.7B/
+├── Qwen3-Embedding-4B/
 ├── CosyVoice3/
-└── emotion2vec_plus_large/
+├── emotion2vec_plus_large/
+└── Qwen3.8-27B-Q4_K_M-GGUF/
+    └── Qwen3.8-27B-Q4_K_M.gguf
 ```
 
-根据镜像包的实际格式选择一种导入方式，替换下列文件名；如有校验文件，先在归档所在目录执行 `sha256sum -c 文件名.sha256`。
+导入镜像：
 
 ```bash
-# TAR
-docker load -i ../xiaoyi_migration/images/镜像包.tar
-
-# gzip
-set -o pipefail
-gzip -dc ../xiaoyi_migration/images/镜像包.tar.gz | docker load
-
-# zstd（需安装 zstd）
-zstd -dc ../xiaoyi_migration/images/镜像包.tar.zst | docker load
+docker load -i ../xiaoyi/images/xiaoyi_images_v1.tar
 ```
 
-检查 Compose 使用的六个标签是否齐全：
+11个镜像：
 
 ```bash
-docker image inspect frontend:v1 backend:v1 asr:v1 llm:v1 tts:v1 emotion:v1 >/dev/null
+docker image inspect frontend:v1 backend:v1 asr:v1 llm:v1 tts:v1 emotion:v1 \
+  redis:v1 elasticsearch:v1 milvus:v1 etcd:v1 minio:v1 >/dev/null
 ```
 
-## 3. 配置并启动
+### llama.cpp 运行库
 
-启动前检查：
-
-1. `backend/config.yaml`：将 `api.host` 改为后端容器可访问的模型服务宿主机 IP。各 Python API 端口在此统一配置。
-2. 根 `docker-compose.yml`：将各服务的 GPU `device_ids` 改为本机可用编号；核对模型和代码挂载目录。修改 API 端口时同步修改 `ports` 映射。
-3. `frontend/index.html`：检查 `isInternalAccess` 和 `BACKEND_PORT`。当前前端对指定内网主机使用 `8004`，其他主机默认使用 `8008`，新设备必须按实际地址调整。
+迁移时需复制 `llm/runtime/` 中的 `llama-server` 和配套动态库。缺少时准备兼容的 llama.cpp 源码、CMake、C++ 编译器和 CUDA Toolkit，再执行：
 
 ```bash
-mkdir -p backend/db_data ../dataset/my_custom_temp/asr ../dataset/my_custom_temp/tts
+bash llm/build_gguf_runtime.sh /实际路径/llama.cpp
+```
+
+构建脚本按 CUDA 架构86配置，其他显卡需调整；构建信息见 `llm/runtime/BUILD_INFO.txt`。
+
+## 2. 配置
+
+### 可调参数
+
+
+| 配置位置     | 参数                                                                                |
+| ------------ | ----------------------------------------------------------------------------------- |
+| Compose 后端 | `AUTH_TOKEN_EXPIRE_MINUTES`：登录超时；`MEMORY_ENABLED`：长期记忆开关               |
+| Compose 后端 | `MEMORY_TOP_K`、`MEMORY_MIN_SCORE`：语义检索数量及阈值；`MILVUS_COLLECTION`：集合名 |
+| Compose LLM  | `LLM_CONTEXT_SIZE`、`LLM_GPU_LAYERS`：上下文长度与 GPU 加载层数                     |
+| 管理员页面   | 陪伴角色、情绪规则、参考音色、六类场景提示词、自动分析间隔                          |
+
+## 3. 启动与首次登录
+
+```bash
+mkdir -p backend/db_data/wavs ../dataset/my_custom_temp/asr ../dataset/my_custom_temp/tts
 docker compose config --quiet
 docker compose up -d
 docker compose ps -a
-docker compose logs -f --tail=100 backend asr llm tts emotion
+docker compose logs -f --tail=100 backend asr llm tts emotion embedding
 ```
 
-等待模型加载完成，日志出现 `Application startup complete`。按 `Ctrl+C` 仅退出日志查看，不会停止容器。
+首次启动等待模型加载；数据卷、业务表与情绪索引自动初始化。`Ctrl+C` 仅退出日志查看。
 
 
-| 服务     | 默认端口 | 接口 / 页面                                 |
-| -------- | -------: | ------------------------------------------- |
-| 前端     |     8009 | `http://服务器IP:8009/`                     |
-| 业务后端 |     8004 | `/docs`、`/auth/*`、`/chat`、`/admin/*`     |
-| ASR      |     8000 | `/health`、`/transcribe`                    |
-| LLM      |     8001 | `/chat`                                     |
-| TTS      |     8002 | `/zero_shot`、`/cross_lingual`、`/instruct` |
-| 情感识别 |     8003 | `/analyze`                                  |
+| 服务        | 访问地址或主要接口                     |
+| ----------- | -------------------------------------- |
+| 前端        | `http://服务器IP:8009/`                |
+| 后端        | `http://服务器IP:8004/health`、`/docs` |
+| ASR         | 8000，`/health`、`/transcribe`         |
+| LLM         | 8001，`/health`、`/chat`               |
+| TTS         | 8002，`/zero_shot`、`/instruct`        |
+| emotion2vec | 8003，`/analyze`                       |
 
-各 Python 服务的 Swagger 文档地址为 `http://服务器IP:对应端口/docs`，请求字段以该页面为准。
+Embedding、Redis、Elasticsearch、Milvus、etcd 和 MinIO 仅通过内部网络访问，不发布宿主机端口。
 
-## 4. 初始化和使用
-
-全新数据库首次启动会创建 `admin` 并生成随机密码，认证信息保存在数据库中：
+全新数据库会创建管理员，分配10位数字账号和随机初始密码。仅首次创建时可从后端日志查看：
 
 ```bash
 docker compose logs backend | rg '已初始化系统管理员'
 ```
 
-未安装 `rg` 时可用 `grep` 替换。此日志包含初始凭据，不要公开。
+未安装 `rg` 时可改用 `grep`。初始凭据日志不要公开；已有数据库沿用原账号，不会重新创建管理员。
 
-1. 打开前端，以管理员登录，在“账户设置”修改用户名和密码。
-2. 检查角色提示词、情绪判断提示词；建立参考音色，上传音频并填写对应文本，保存后试听。
-3. 创建普通用户，分配角色、情绪提示词和参考音色。
-4. 退出管理员，登录普通用户进行对话。管理员仅用于管理，不用于语音对话。
+1. 登录管理员，在右上角头像入口修改初始密码。
+2. 在“陪伴配置”检查角色、规则，添加参考音色及对应文本。
+3. 在“用户管理”创建陪伴账号和家属账号，分配陪伴配置并建立家庭分组。
+4. 使用陪伴账号开始语音交流；家属账号查看近况和报告。
 
-浏览器录音需 HTTPS 或 localhost 安全上下文。远程 HTTP 页面能打开，并不代表麦克风可用。
+登录使用固定10位数字账号，昵称可修改。管理员没有查看用户聊天记录的入口。浏览器录音需要 **HTTPS 或 localhost** 安全上下文，并授权麦克风。
 
-## 5. 调试与功能验收
-
-### 服务检查
+## 4. 运行检查与常见问题
 
 ```bash
 docker compose ps -a
+curl -fsS http://127.0.0.1:8004/health
 curl -fsS http://127.0.0.1:8000/health
-curl -fsS -o /dev/null -w 'backend=%{http_code}\n' http://127.0.0.1:8004/docs
-curl -fsS -o /dev/null -w 'frontend=%{http_code}\n' http://127.0.0.1:8009/
-docker compose logs --tail=100 backend asr llm tts emotion
+curl -fsS http://127.0.0.1:8001/health
+docker compose logs --tail=100 backend asr llm tts emotion embedding
 ```
 
-文档页返回 200 仅表示 HTTP 可访问；还需完成一次实际语音对话，验证模型调用。
+健康检查通过后，完成一次录音与回复播放，确认整条链路可用。接口文档见后端 `/docs`。
 
-### 后端 API 测试
 
-打开后端 `/docs`：
+| 现象               | 检查项                                                 |
+| ------------------ | ------------------------------------------------------ |
+| 页面打开但登录失败 | 前端后端地址、端口映射、Redis 和后端日志               |
+| 返回401或登录过期  | 重新登录；默认无操作5分钟过期                          |
+| 无法录音           | HTTPS、麦克风权限、浏览器安全上下文                    |
+| 语音识别或合成失败 | `api.host`、对应服务端口、模型日志                     |
+| 显存不足           | `nvidia-smi`、各服务 `device_ids`、其他 GPU 进程       |
+| 模型或运行库不存在 | 挂载源路径、软链接目标、GGUF 文件、`llm/runtime/`      |
+| 近况或检索暂未更新 | 新聊天是否完成、自动分析间隔、Embedding/Milvus/ES 状态 |
 
-1. 执行 `POST /auth/login`，输入已有账号密码。
-2. 复制响应的 `access_token`，点击 `Authorize`，仅粘贴 Token，不加 `Bearer`。
-3. 执行 `GET /auth/me`，确认身份。
-4. 普通用户执行 `POST /chat`，上传清晰语音到 `audio_file`；检查返回 WAV 和 `X-Session-ID`。
-5. 调用 `/get_all_sessions` 和 `/get_session_history`，确认文本、情绪、音频已保存。
-
-也可用命令行测试完整对话；先用普通用户登录获取 Token：
+需要单独核对基础服务时执行：
 
 ```bash
-BACKEND_URL=http://127.0.0.1:8004
-read -r -s -p '普通用户 Token: ' USER_TOKEN
-echo
-curl --fail-with-body -sS -D /tmp/xiaoyi-chat.headers \
-  -o /tmp/xiaoyi-response.wav \
-  -X POST "$BACKEND_URL/chat" \
-  -H "Authorization: Bearer $USER_TOKEN" \
-  -F 'audio_file=@/替换为实际路径/test.wav'
-file /tmp/xiaoyi-response.wav
-unset USER_TOKEN
+docker compose exec backend python -m tools.init_infrastructure
 ```
 
-前端验收：完成录音和回复播放，检查实时情感表情、新建对话、历史查询及删除；管理员页面检查用户和三类模板的增删改与分配。用手机再检查一次布局和录音权限。
+该命令检查 Redis、情绪索引和 Milvus 连接，不删除数据。
 
-### 常见故障
+## 5. 更新、备份与迁移
 
-
-| 现象                  | 检查位置                                         |
-| --------------------- | ------------------------------------------------ |
-| 页面可打开，登录失败  | 前端后端地址、`BACKEND_PORT`、FRP 映射和后端日志 |
-| API 返回 401          | 重新登录获取 Token；默认无操作 5 分钟过期        |
-| 无法录音              | HTTPS、浏览器麦克风权限                          |
-| 模型调用失败          | `api.host`、端口连通性、对应服务日志             |
-| CUDA 显存不足         | `nvidia-smi`、GPU 分配和其他进程占用             |
-| TTS 找不到`server.py` | 根 Compose 是否挂载`./tts:/workspace/CosyVoice`  |
-| 模型文件不存在        | 模型目录层级及 Compose 挂载                      |
-| CUDA / ONNX 库缺失    | 镜像中的 CUDA、cuDNN、ONNX Runtime 依赖是否匹配  |
-
-## 6. 更新、备份和迁移
+修改前端后刷新浏览器。后端依赖统一放在 `backend/requirements.txt`；按实际修改执行：
 
 ```bash
-# 修改后端 Python 代码后
+# 仅修改后端代码
 docker compose restart backend
 
-# 修改端口、挂载、环境变量或 GPU 后（服务名按需替换）
-docker compose up -d --force-recreate backend
+# 修改后端依赖时，先构建镜像
+docker compose build backend
 
-# 停止服务
-docker compose down
+# 修改挂载、环境变量、GPU 或更新镜像后，更新对应服务
+docker compose up -d --no-deps --pull never backend
 ```
 
-中央配置修改后，重启所有读取该配置的相关服务；端口映射变更需重新创建容器。
+按需更新对应服务，避免无关的模型重载。完整备份需要包含：
 
-迁移运行数据时，先停止后端，再备份整个 `backend/db_data/`，其中包含 `sessions.db`、参考音色和会话音频。新设备恢复到同一路径后启动，沿用原账户。不要只迁移数据库，也不要覆盖新设备已产生的业务数据。
+- `backend/db_data/`：SQLite、聊天音频、参考音色及头像；复制前先停止后端，或使用 SQLite 在线备份。
+- `xiaoyi_redis_data`、`xiaoyi_elasticsearch_data`、`xiaoyi_etcd_data`、`xiaoyi_minio_data`、`xiaoyi_milvus_data` 五个数据卷。卷名前缀随 Compose 项目名变化，Milvus 相关三个卷应一致地备份恢复。
+- 项目代码、模型文件或软链接目标，以及 `llm/runtime/`。
 
-旧设备可在项目根目录导出六个镜像：
+迁移镜像：
 
 ```bash
 mkdir -p ../xiaoyi_migration/images
 docker save frontend:v1 backend:v1 emotion:v1 llm:v1 asr:v1 tts:v1 \
+  redis:v1 elasticsearch:v1 milvus:v1 etcd:v1 minio:v1 \
   -o ../xiaoyi_migration/images/xiaoyi_images_v1.tar
 ```
 
-新设备使用第 2 节的 `docker load` 导入，并另外迁移代码、模型和需要保留的运行数据。
+新设备导入镜像、恢复目录与数据卷，重新检查挂载、GPU 和访问地址后启动。`docker compose down` 保留命名卷；**不要执行 `docker compose down -v`，它会删除数据卷。**
 
-## 使用模型
+## 引用与致谢
 
-以下为本项目使用的模型及其原始工作，模型名称后的链接指向官方 ModelScope 页面。
+本项目的模型与推理实现基于以下上游项目，使用和分发时请遵循各自许可证及模型使用条款：
 
-
-| 模型                                | 论文                                                                                                                                     |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Qwen3-ASR（[1.7B](https://www.modelscope.cn/models/Qwen/Qwen3-ASR-1.7B) / [0.6B](https://www.modelscope.cn/models/Qwen/Qwen3-ASR-0.6B)）、Qwen3-ForcedAligner-0.6B（[ModelScope](https://www.modelscope.cn/models/Qwen/Qwen3-ForcedAligner-0.6B)） | Shi et al. (2026). [Qwen3-ASR Technical Report](https://arxiv.org/abs/2601.21337) |
-| Qwen3-1.7B（[ModelScope](https://www.modelscope.cn/models/Qwen/Qwen3-1.7B)） | Qwen Team (2025). [Qwen3 Technical Report](https://arxiv.org/abs/2505.09388) |
-| CosyVoice3（[ModelScope](https://www.modelscope.cn/models/FunAudioLLM/Fun-CosyVoice3-0.5B-2512)） | Du et al. (2025). [CosyVoice 3: Towards In-the-wild Speech Generation via Scaling-up and Post-training](https://arxiv.org/abs/2505.17589) |
-| emotion2vec_plus_large（[ModelScope](https://www.modelscope.cn/models/iic/emotion2vec_plus_large)） | Ma et al. (2023). [emotion2vec: Self-Supervised Pre-Training for Speech Emotion Representation](https://arxiv.org/abs/2312.15185) |
+- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)：语音识别与强制对齐。
+- [emotion2vec](https://github.com/ddlBoJack/emotion2vec)：语音情绪识别。
+- [CosyVoice](https://github.com/QwenAudio/CosyVoice)：语音合成。
+- [Qwen3-Embedding](https://github.com/QwenLM/Qwen3-Embedding)：本地语义向量。
+- [Qwen3.8-27B](https://www.modelscope.cn/models/Qwen/Qwen3.8-27B)：原始模型，Qwen 团队开发。
+- [Qwen3.8-27B-Q4_K_M-GGUF](https://www.modelscope.cn/models/Abiray/Qwen3.8-27B-Q4_K_M-GGUF)：使用的 GGUF 量化模型，Abiray 发布。

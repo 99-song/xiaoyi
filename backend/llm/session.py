@@ -26,8 +26,15 @@ class SessionManager:
                         created_at TIMESTAMP DEFAULT (datetime('now', 'localtime'))
                     )
                 ''')
+                columns = {row[1] for row in conn.execute('PRAGMA table_info(messages)')}
+                for name,definition in [('text_emotion','TEXT'),('text_mood_checked','INTEGER NOT NULL DEFAULT 0')]:
+                    if name not in columns:conn.execute(f'ALTER TABLE messages ADD COLUMN {name} {definition}')
+                confidence_new = 'confidence' not in columns
+                if confidence_new:
+                    conn.execute('ALTER TABLE messages ADD COLUMN confidence REAL')
                 # 为 session_id 创建索引，提升查询和截断速度
                 cursor.execute('''CREATE INDEX IF NOT EXISTS idx_session_id ON messages(session_id)''')
+                cursor.execute('''CREATE INDEX IF NOT EXISTS idx_messages_session_role_id ON messages(session_id,role,id)''')
                 cursor.execute('''
                     CREATE TABLE IF NOT EXISTS session_owners (
                         session_id TEXT PRIMARY KEY,
@@ -36,7 +43,82 @@ class SessionManager:
                     )
                 ''')
                 cursor.execute('''CREATE INDEX IF NOT EXISTS idx_session_owner_user_id ON session_owners(user_id)''')
+                is_new = not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='emotion_outbox'").fetchone()
+                conn.execute('CREATE TABLE IF NOT EXISTS emotion_outbox (message_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL DEFAULT 1)')
+                if is_new:
+                    conn.execute('INSERT INTO emotion_outbox (message_id) SELECT m.id FROM messages m JOIN session_owners so ON so.session_id = m.session_id')
+                if confidence_new:
+                    conn.execute('INSERT INTO emotion_outbox (message_id) SELECT id FROM messages WHERE 1 ON CONFLICT(message_id) DO UPDATE SET generation=generation+1')
+                memory_new = not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_outbox'").fetchone()
+                conn.execute('CREATE TABLE IF NOT EXISTS memory_outbox (message_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL DEFAULT 1)')
+                if memory_new:
+                    conn.execute("INSERT INTO memory_outbox (message_id) SELECT m.id FROM messages m JOIN session_owners so ON so.session_id = m.session_id WHERE m.role = 'user'")
                 conn.commit()
+
+    @staticmethod
+    def _queue_emotion(conn, message_id):
+        conn.execute('INSERT INTO emotion_outbox (message_id) VALUES (?) ON CONFLICT(message_id) DO UPDATE SET generation = generation + 1', (message_id,))
+
+    def pending_emotions(self, limit=100):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('SELECT message_id, generation FROM emotion_outbox ORDER BY message_id LIMIT ?', (limit,)).fetchall()
+            events = []
+            for item in rows:
+                row = conn.execute('SELECT m.id AS message_id, so.user_id, m.session_id, m.role, m.emotion, m.text_emotion, m.confidence, m.created_at FROM messages m JOIN session_owners so ON so.session_id = m.session_id WHERE m.id = ?', (item['message_id'],)).fetchone()
+                document = dict(row) if row else None
+                if document:
+                    timestamp = datetime.fromisoformat(document['created_at'])
+                    if timestamp.tzinfo is None:
+                        timestamp = timestamp.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
+                    document['created_at'] = timestamp.isoformat()
+                    document['timestamp'] = document['created_at']
+                    document['record_id'] = str(document['message_id'])
+                events.append((item['message_id'], item['generation'], document))
+            return events
+
+    def acknowledge_emotion(self, message_id, generation):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('DELETE FROM emotion_outbox WHERE message_id = ? AND generation = ?', (message_id, generation))
+
+    def complete_user_emotion(self, assistant_id, session_id, emotion, confidence, user_message_id=None):
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT id FROM messages WHERE session_id=? AND role='user' AND id < ? AND (? IS NULL OR id=?) ORDER BY id DESC LIMIT 1", (session_id, assistant_id, user_message_id, user_message_id)).fetchone()
+            if row:
+                conn.execute('UPDATE messages SET emotion=?, confidence=? WHERE id=?', (emotion, confidence, row[0]))
+                self._queue_emotion(conn, row[0])
+
+    def pending_emotion_count(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute('SELECT COUNT(*) FROM emotion_outbox').fetchone()[0]
+
+    @staticmethod
+    def _queue_memory(conn, message_id):
+        conn.execute('INSERT INTO memory_outbox (message_id) VALUES (?) ON CONFLICT(message_id) DO UPDATE SET generation = generation + 1', (message_id,))
+
+    def memory_source(self, message_id, user_id=None):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("SELECT m.id AS message_id, so.user_id, m.session_id, m.content, m.created_at FROM messages m JOIN session_owners so ON so.session_id = m.session_id WHERE m.id = ? AND m.role = 'user'", (message_id,)).fetchone()
+            if row is None or (user_id is not None and row['user_id'] != user_id):
+                return None
+            return dict(row)
+
+    def pending_memories(self, limit=10, completed_only=False):
+        with sqlite3.connect(self.db_path) as conn:
+            condition = " WHERE NOT EXISTS(SELECT 1 FROM messages m WHERE m.id=memory_outbox.message_id AND m.role='user') OR EXISTS(SELECT 1 FROM messages m JOIN messages a ON a.session_id=m.session_id AND a.role='assistant' AND a.id>m.id WHERE m.id=memory_outbox.message_id)" if completed_only else ''
+            rows = conn.execute('SELECT message_id, generation FROM memory_outbox'+condition+' ORDER BY message_id LIMIT ?', (limit,)).fetchall()
+        return [(message_id, generation, self.memory_source(message_id)) for message_id, generation in rows]
+
+    def acknowledge_memory(self, message_id, generation):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('DELETE FROM memory_outbox WHERE message_id = ? AND generation = ?', (message_id, generation))
+
+    def pending_memory_count(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute('SELECT COUNT(*) FROM memory_outbox').fetchone()[0]
 
     def create_session(self, session_id: str, user_id: int):
         with sqlite3.connect(self.db_path) as conn:
@@ -58,6 +140,8 @@ class SessionManager:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute('''INSERT INTO messages (session_id, role, content, emotion, wav_path) VALUES (?, ?, ?, ?, ?)''', (session_id, role, content, emotion, wav_path))
+            self._queue_emotion(conn, cursor.lastrowid)
+            self._queue_memory(conn, cursor.lastrowid)
             conn.commit()
             return cursor.lastrowid
 
@@ -66,6 +150,7 @@ class SessionManager:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute('''INSERT INTO messages (session_id, role, content, wav_path) VALUES (?, ?, ?, ?)''', (session_id, role, content, wav_path))
+            self._queue_emotion(conn, cursor.lastrowid)
             conn.commit()
             return cursor.lastrowid
 
@@ -81,6 +166,7 @@ class SessionManager:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute("UPDATE messages SET emotion = ? WHERE id = ?",(emotion, id))
+            self._queue_emotion(conn, id)
             conn.commit()
 
     def rollback_last_user_message(self, session_id: str):
@@ -93,6 +179,8 @@ class SessionManager:
             
             # 如果存在且最后一条是用户发出的，则删除
             if row and row[1] == "user":
+                self._queue_emotion(conn, row[0])
+                self._queue_memory(conn, row[0])
                 cursor.execute('DELETE FROM messages WHERE id = ?', (row[0],))
                 conn.commit()
 
@@ -101,15 +189,15 @@ class SessionManager:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             if is_show:
-                cursor.execute('''SELECT role, content, emotion, wav_path, created_at FROM messages WHERE session_id = ? ORDER BY id ASC ''', (session_id,))
+                cursor.execute('''SELECT role, content, emotion, text_emotion, wav_path, created_at FROM messages WHERE session_id = ? ORDER BY id ASC ''', (session_id,))
             else:
-                cursor.execute('''SELECT role, content FROM messages WHERE session_id = ? ORDER BY created_at ASC  LIMIT ?''', (session_id, self.max_history))
+                cursor.execute('''SELECT role, content FROM (SELECT id, role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC''', (session_id, self.max_history))
             rows = cursor.fetchall()
             
         messages = []
         if is_show:
-            for role, content, emotion, wav_path, created_at in rows:
-                messages.append({"role": role, "content": content, "emotion": emotion, "wav_path": wav_path, "created_at": created_at})
+            for role, content, emotion, text_emotion, wav_path, created_at in rows:
+                messages.append({"role": role, "content": content, "emotion": emotion, "text_emotion":text_emotion, "wav_path": wav_path, "created_at": created_at})
         else:
             for role, content in rows:
                 messages.append({"role": role, "content": content})
@@ -153,6 +241,13 @@ class SessionManager:
                 ).fetchone()
                 if not owner:
                     continue
+                for (message_id,) in cursor.execute('SELECT id FROM messages WHERE session_id = ?', (sid,)).fetchall():
+                    self._queue_emotion(conn, message_id)
+                    self._queue_memory(conn, message_id)
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='companion_turns'").fetchone():
+                    conn.execute('DELETE FROM companion_feedback WHERE message_id IN (SELECT id FROM messages WHERE session_id=?)',(sid,))
+                    conn.execute('DELETE FROM companion_preferences WHERE source_id IN (SELECT id FROM messages WHERE session_id=?)',(sid,))
+                    conn.execute('DELETE FROM companion_turns WHERE session_id=?',(sid,))
                 # 1. 删除数据库记录
                 cursor.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
                 cursor.execute("DELETE FROM session_owners WHERE session_id = ?", (sid,))

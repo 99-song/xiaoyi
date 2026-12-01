@@ -12,6 +12,9 @@ from pydantic import BaseModel, Field
 
 
 class UserCreateRequest(BaseModel):
+    class Config:
+        extra="forbid"
+    account_type: str = Field("parent", pattern="^(parent|family)$")
     username: str = Field(..., max_length=50)
     password: str = Field(..., max_length=128)
     role_type: Optional[str] = Field(None, max_length=50)
@@ -20,6 +23,8 @@ class UserCreateRequest(BaseModel):
 
 
 class UserUpdateRequest(BaseModel):
+    class Config:
+        extra="forbid"
     username: Optional[str] = Field(None, max_length=50)
     password: Optional[str] = Field(None, max_length=128)
 
@@ -34,6 +39,10 @@ class PromptUpdateRequest(BaseModel):
     content: str = Field(..., max_length=10000)
     new_type: Optional[str] = Field(None, max_length=50)
     category: Optional[str] = Field(None, pattern="^(role|system)$")
+
+
+class AccountTypeRequest(BaseModel):
+    account_type: str = Field(..., pattern="^(parent|family)$")
 
 
 class RoleAssignmentRequest(BaseModel):
@@ -96,10 +105,10 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
 
     def validate_username(username: str) -> str:
         username = username.strip()
-        if len(username) < auth_manager.MIN_USERNAME_LENGTH:
+        if len(username) < 1:
             raise HTTPException(
                 status_code=400,
-                detail=f"用户名至少需要 {auth_manager.MIN_USERNAME_LENGTH} 个字符",
+                detail="昵称不能为空",
             )
         return username
 
@@ -119,6 +128,11 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
     @router.get("/account")
     async def get_admin_account(admin: dict = Depends(require_admin)):
         return {"user": auth_manager.get_user(admin["id"])}
+
+    def require_target_user(user_id: int):
+        target = auth_manager.get_user(user_id)
+        if not target or target["is_admin"]:
+            raise HTTPException(status_code=404, detail="用户不存在")
 
     @router.patch("/account")
     async def update_admin_account(
@@ -164,6 +178,12 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
     ):
         username = validate_username(payload.username)
         password = validate_password(payload.password)
+        if payload.account_type == 'family':
+            try:
+                created = auth_manager.register(username, password, account_type='family')
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return {'message': '家属账户已创建', 'user': auth_manager.get_user(created['id'])}
         role_type = payload.role_type or prompt_manager.default_role
         emotion_prompt_type = payload.emotion_prompt_type or prompt_manager.default_system_prompt
         assignable_roles = {
@@ -175,14 +195,14 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
             item["type"] for item in prompt_manager.list_prompts() if item["category"] == "system"
         }
         if emotion_prompt_type not in system_prompts:
-            raise HTTPException(status_code=400, detail="情绪判断提示词不存在或不可分配")
+            raise HTTPException(status_code=400, detail="情绪感知规则不存在或不可分配")
         voice_prompt_id = payload.voice_prompt_id or voice_prompt_manager.default_id
         if voice_prompt_id is None:
             raise HTTPException(status_code=400, detail="请先创建至少一个参考音色")
         if not voice_prompt_manager.get_prompt(voice_prompt_id):
             raise HTTPException(status_code=400, detail="音色模板不存在或不可分配")
         try:
-            created = auth_manager.register(username, password)
+            created = auth_manager.register(username, password, account_type=payload.account_type)
             prompt_manager.assign_user_role(created["id"], role_type)
             prompt_manager.assign_user_system_prompt(created["id"], emotion_prompt_type)
             voice_prompt_manager.assign_user_prompt(
@@ -200,6 +220,12 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
             f"user_id={created['id']} | ip={request.client.host if request.client else 'unknown'}"
         )
         return {"message": "注册成功", "user": created}
+
+    @router.put('/users/{user_id}/account-type')
+    async def account_type(user_id: int, payload: AccountTypeRequest, admin: dict = Depends(require_admin)):
+        require_target_user(user_id)
+        updated = auth_manager.update_user(user_id, account_type=payload.account_type)
+        return {'user': updated, 'message': '账户类型已更新，需要重新登录；原家庭绑定已解除'}
 
     @router.put("/users/{user_id}/role")
     async def assign_user_role(
@@ -238,10 +264,10 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         updated = auth_manager.get_user(user_id)
         logger.info(
-            f"[ROLE] 分配情绪判断提示词 | operator={admin['username']} | target={target['username']} | "
+            f"[ROLE] 分配情绪感知规则 | operator={admin['username']} | target={target['username']} | "
             f"prompt={payload.emotion_prompt_type} | ip={request.client.host if request.client else 'unknown'}"
         )
-        return {"message": "情绪判断提示词已分配", "user": updated}
+        return {"message": "情绪感知规则已分配", "user": updated}
 
     @router.put("/users/{user_id}/voice-prompt")
     async def assign_user_voice_prompt(
@@ -361,13 +387,13 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
     ):
         if payload.category == "role":
             task = (
-                "请根据管理员提供的角色信息，生成一份可直接作为大语言模型 system prompt 的完整角色提示词。"
-                "需要清楚描述身份、服务对象、回答风格、行为边界和安全约束。"
+                "根据管理员描述，为长辈日常语音陪伴编写角色提示词。明确服务对象、称呼、自然的交流风格、话题衔接、尊重不想说和不想听建议的边界。"
+                "不扮演医生或用户家人，不把每轮变成追问，不声称有用户的人生经历。不自定义JSON或表格，输出结构交由应用控制。"
             )
         else:
             task = (
-                "请根据管理员提供的需求，生成一份用于判断回复情绪和语气的完整系统提示词。"
-                "应明确输入信息、输出格式、允许的情绪范围和判断规则。"
+                "为语音陪伴系统编写情绪感知与回应规则。结合用户原话、历史和声音线索选择倾听、回应感受、轻松互动或实际帮助，用户明确表达优先。"
+                "声音标签不是心理结论，避免诊断和无依据推测。规则应约束陪伴策略和与回复一致的语气，不要求额外模型调用，不自定义输出JSON、表格或情绪评分；应用统一生成reply、strategy、voice_style等字段。"
             )
         request_body = {
             "system_prompt": task + "只输出最终提示词正文，不要解释，不要使用 Markdown 代码块。",
@@ -456,12 +482,13 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
         target = auth_manager.get_user(user_id)
         if not target or target["is_admin"]:
             raise HTTPException(status_code=404, detail="用户不存在")
-        if payload.username is None and payload.password is None:
+        if payload.username is not None:
+            raise HTTPException(status_code=403,detail='管理员仅可在创建账号时设置用户昵称，创建后由用户本人修改')
+        if payload.password is None:
             raise HTTPException(status_code=400, detail="至少提供一个需要修改的字段")
-        username = validate_username(payload.username) if payload.username is not None else None
         password = validate_password(payload.password) if payload.password is not None else None
         try:
-            updated = auth_manager.update_user(user_id, username, password)
+            updated = auth_manager.update_user(user_id, password=password)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         changed_fields = [

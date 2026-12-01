@@ -11,3 +11,5 @@ class ApiContext:
     tts_service: object
     emotion_service: object
     llm_service: object
+
+    companion_service: object = None

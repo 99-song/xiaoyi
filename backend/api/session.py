@@ -27,7 +27,7 @@ def create_session_router(context, auth_dependencies) -> APIRouter:
                 audio_url = f"/api/audio/{session_id}/{filename}"
             history.append({
                 "role": message["role"], "content": message["content"],
-                "emotion": message["emotion"], "audio_url": audio_url,
+                "emotion": message["emotion"] if message["emotion"] not in (None,"","未知") else message.get("text_emotion"), "emotion_source": "voice" if message["emotion"] not in (None,"","未知") else "text" if message.get("text_emotion") else None, "audio_url": audio_url,
                 "created_at": message["created_at"],
             })
         return JSONResponse(content={"session_id": session_id, "history": history})

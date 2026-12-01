@@ -13,27 +13,43 @@ services:
 
   backend:
     image: backend:v1
+    build: ./backend
     container_name: backend
     ports:
       - "8004:8004"
     volumes:
-      - ./backend/db_data:/app/backend/db_data
       - ./backend:/app/backend
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
       - PYTHONIOENCODING=utf-8
       - TZ=Asia/Shanghai
+      - REDIS_URL=redis://redis:6379/0
+      - "REDIS_KEY_PREFIX=xiaoyi:auth:"
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - ELASTICSEARCH_EMOTION_INDEX=xiaoyi-emotions-v1
+      - MILVUS_URI=http://milvus:19530
+      - AUTH_TOKEN_EXPIRE_MINUTES=5
+      - LLM_URL=http://llm:8001/chat
+      - MEMORY_ENABLED=true
+      - EMBEDDING_URL=http://embedding:8005
+      - MILVUS_COLLECTION=xiaoyi_extracted_qwen3_2560_v2
+      - MEMORY_TOP_K=5
+      - MEMORY_MIN_SCORE=0.5
+    networks:
+      - default
+      - infrastructure
+    depends_on:
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
     working_dir: /app/backend
-    stdin_open: true
-    tty: true
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              device_ids: ['7']
-              capabilities: [gpu]
     command: python main.py
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      start_period: 45s
+      retries: 5
 
   emotion:
     image: emotion:v1
@@ -42,23 +58,20 @@ services:
       - "8003:8003"
     volumes:
       - ./emotion2vec:/app/emotion2vec
-      - ./backend/db_data:/app/emotion2vec/db_data
+      - ./backend/db_data/wavs:/app/emotion2vec/db_data/wavs:ro
       - ./backend/config.yaml:/app/config/config.yaml:ro
       - ./model/emotion2vec_plus_large:/app/emotion2vec/model/emotion2vec_plus_large
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
       - PYTHONIOENCODING=utf-8
       - TZ=Asia/Shanghai
       - XIAOYI_CONFIG_PATH=/app/config/config.yaml
     working_dir: /app/emotion2vec
-    stdin_open: true
-    tty: true
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ['7']
+              device_ids: ['1']
               capabilities: [gpu]
     command: python server.py
 
@@ -68,26 +81,63 @@ services:
     ports:
       - "8001:8001"
     volumes:
-      - ./model/Qwen3-1.7B:/app/model/Qwen3-1.7B
-      - ./llm:/app/LLM
-      - ./backend/config.yaml:/app/config/config.yaml:ro
+      - /home/songhongyi/data/dataset/xiaoyi_model/ckpt/Qwen3.8-27B-Q4_K_M-GGUF/Qwen3.8-27B-Q4_K_M.gguf:/app/model/gguf/Qwen3.8-27B-Q4_K_M.gguf:ro
+      - ./llm/gguf_server.py:/app/LLM/gguf_server.py:ro
+      - ./llm/runtime:/app/LLM/runtime:ro
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
+      - LLM_MODEL_PATH=/app/model/gguf/Qwen3.8-27B-Q4_K_M.gguf
+      - LLM_CONTEXT_SIZE=${LLM_CONTEXT_SIZE:-16384}
+      - LLM_GPU_LAYERS=${LLM_GPU_LAYERS:-99}
       - PYTHONIOENCODING=utf-8
       - TZ=Asia/Shanghai
-      - XIAOYI_CONFIG_PATH=/app/config/config.yaml
     working_dir: /app/LLM
-    stdin_open: true
-    tty: true
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ['7']
+              device_ids: ['0']
               capabilities: [gpu]
+    command: python gguf_server.py
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      start_period: 300s
+      retries: 10
+
+  embedding:
+    image: llm:v1
+    restart: unless-stopped
+    volumes:
+      - ./embedding:/app/embedding:ro
+      - ./model/Qwen3-Embedding-4B:/app/model/Qwen3-Embedding-4B:ro
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - TZ=Asia/Shanghai
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+      - EMBEDDING_MODEL_PATH=/app/model/Qwen3-Embedding-4B
+      - EMBEDDING_MAX_LENGTH=8192
+      - EMBEDDING_BATCH_SIZE=2
+    working_dir: /app/embedding
     command: python server.py
-    
+    networks: [infrastructure]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ['1']
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      start_period: 180s
+      retries: 20
+
   tts:
     image: tts:v1
     container_name: tts
@@ -99,19 +149,16 @@ services:
       - ./tts:/workspace/CosyVoice
       - ./backend/config.yaml:/app/config/config.yaml:ro
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
       - PYTHONIOENCODING=utf-8
       - TZ=Asia/Shanghai
       - XIAOYI_CONFIG_PATH=/app/config/config.yaml
-    stdin_open: true
-    tty: true
     working_dir: /workspace/CosyVoice
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ['7']
+              device_ids: ['1']
               capabilities: [gpu]
     command: python server.py
 
@@ -127,18 +174,127 @@ services:
       - ./model/Qwen3-ForcedAligner-0.6B:/app/models/Qwen3-ForcedAligner-0.6B
       - ./backend/config.yaml:/app/config/config.yaml:ro
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
       - PYTHONIOENCODING=utf-8
       - TZ=Asia/Shanghai
       - XIAOYI_CONFIG_PATH=/app/config/config.yaml
     working_dir: /app/Qwen3-ASR
-    stdin_open: true
-    tty: true
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ['7']
+              device_ids: ['1']
               capabilities: [gpu]
     command: python server.py
+
+  redis:
+    image: redis:v1
+    restart: unless-stopped
+    # Only reachable on the private infrastructure network; never publish 6379.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--protected-mode", "no", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    networks: [infrastructure]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  elasticsearch:
+    image: elasticsearch:v1
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - cluster.name=xiaoyi
+      - xpack.security.enabled=false
+      - xpack.security.enrollment.enabled=false
+      # Avoid requiring a host-wide vm.max_map_count change for this single node.
+      - node.store.allow_mmap=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    mem_limit: 2g
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    networks: [infrastructure]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' | grep -q '\"timed_out\":false'"]
+      interval: 15s
+      timeout: 10s
+      start_period: 60s
+      retries: 20
+
+  etcd:
+    image: etcd:v1
+    restart: unless-stopped
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: ["etcd", "--advertise-client-urls=http://etcd:2379", "--listen-client-urls=http://0.0.0.0:2379", "--data-dir=/etcd"]
+    volumes:
+      - etcd_data:/etcd
+    networks: [infrastructure]
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio:v1
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: ["minio", "server", "/minio_data", "--console-address", ":9001"]
+    volumes:
+      - minio_data:/minio_data
+    networks: [infrastructure]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  milvus:
+    image: milvus:v1
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_REGION: us-east-1
+      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - milvus_data:/var/lib/milvus
+    networks: [infrastructure]
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9091/healthz"]
+      interval: 15s
+      timeout: 10s
+      start_period: 90s
+      retries: 20
+
+networks:
+  infrastructure:
+    internal: true
+
+volumes:
+  redis_data:
+  elasticsearch_data:
+  etcd_data:
+  minio_data:
+  milvus_data:
