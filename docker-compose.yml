@@ -83,7 +83,7 @@ services:
     volumes:
       - /home/songhongyi/data/dataset/xiaoyi_model/ckpt/Qwen3.8-27B-Q4_K_M-GGUF/Qwen3.8-27B-Q4_K_M.gguf:/app/model/gguf/Qwen3.8-27B-Q4_K_M.gguf:ro
       - ./llm/gguf_server.py:/app/LLM/gguf_server.py:ro
-      - ./llm/runtime:/app/LLM/runtime:ro
+      - /home/songhongyi/data/dataset/xiaoyi_model/ckpt/Qwen3.8-27B-Q4_K_M-GGUF/runtime:/app/LLM/runtime:ro
     environment:
       - LLM_MODEL_PATH=/app/model/gguf/Qwen3.8-27B-Q4_K_M.gguf
       - LLM_CONTEXT_SIZE=${LLM_CONTEXT_SIZE:-16384}

@@ -4,7 +4,7 @@
 
 语音链路：**ASR → emotion2vec → 本地 LLM → CosyVoice TTS**。FastAPI 与 SQLite 承载业务，Redis 管理登录会话，Elasticsearch 提供情绪统计，Milvus 配合本地 Embedding 检索历史记忆。前端使用 HTML、CSS 和原生 JavaScript，无需构建。
 
-## 核心界面
+## 1.核心界面
 
 ### 账号登录
 
@@ -22,7 +22,7 @@
 
 ![用户管理：家庭筛选、用户资料与陪伴配置](sample/admin.png)
 
-## 1. Linux 部署
+## 2. Linux 部署
 
 模型与镜像
 
@@ -64,19 +64,7 @@ docker image inspect frontend:v1 backend:v1 asr:v1 llm:v1 tts:v1 emotion:v1 \
   redis:v1 elasticsearch:v1 milvus:v1 etcd:v1 minio:v1 >/dev/null
 ```
 
-## 2. 配置
-
-### 可调参数
-
-
-| 配置位置     | 参数                                                                                |
-| ------------ | ----------------------------------------------------------------------------------- |
-| Compose 后端 | `AUTH_TOKEN_EXPIRE_MINUTES`：登录超时；`MEMORY_ENABLED`：长期记忆开关               |
-| Compose 后端 | `MEMORY_TOP_K`、`MEMORY_MIN_SCORE`：语义检索数量及阈值；`MILVUS_COLLECTION`：集合名 |
-| Compose LLM  | `LLM_CONTEXT_SIZE`、`LLM_GPU_LAYERS`：上下文长度与 GPU 加载层数                     |
-| 管理员页面   | 陪伴角色、情绪规则、参考音色、六类场景提示词、自动分析间隔                          |
-
-## 3. 启动与首次登录
+## 2. 启动与首次登录
 
 ```bash
 mkdir -p backend/db_data/wavs ../dataset/my_custom_temp/asr ../dataset/my_custom_temp/tts
@@ -106,16 +94,7 @@ Embedding、Redis、Elasticsearch、Milvus、etcd 和 MinIO 仅通过内部网�
 docker compose logs backend | rg '已初始化系统管理员'
 ```
 
-未安装 `rg` 时可改用 `grep`。初始凭据日志不要公开；已有数据库沿用原账号，不会重新创建管理员。
-
-1. 登录管理员，在右上角头像入口修改初始密码。
-2. 在“陪伴配置”检查角色、规则，添加参考音色及对应文本。
-3. 在“用户管理”创建陪伴账号和家属账号，分配陪伴配置并建立家庭分组。
-4. 使用陪伴账号开始语音交流；家属账号查看近况和报告。
-
-登录使用固定10位数字账号，昵称可修改。管理员没有查看用户聊天记录的入口。浏览器录音需要 **HTTPS 或 localhost** 安全上下文，并授权麦克风。
-
-## 4. 运行检查与常见问题
+## 3. 运行检查与常见问题
 
 ```bash
 docker compose ps -a
@@ -128,15 +107,15 @@ docker compose logs --tail=100 backend asr llm tts emotion embedding
 健康检查通过后，完成一次录音与回复播放，确认整条链路可用。接口文档见后端 `/docs`。
 
 
-| 现象               | 检查项                                                 |
-| ------------------ | ------------------------------------------------------ |
-| 页面打开但登录失败 | 前端后端地址、端口映射、Redis 和后端日志               |
-| 返回401或登录过期  | 重新登录；默认无操作5分钟过期                          |
-| 无法录音           | HTTPS、麦克风权限、浏览器安全上下文                    |
-| 语音识别或合成失败 | `api.host`、对应服务端口、模型日志                     |
-| 显存不足           | `nvidia-smi`、各服务 `device_ids`、其他 GPU 进程       |
-| 模型或运行库不存在 | 挂载源路径、软链接目标、GGUF 文件、`llm/runtime/`      |
-| 近况或检索暂未更新 | 新聊天是否完成、自动分析间隔、Embedding/Milvus/ES 状态 |
+| 现象               | 检查项                                                         |
+| ------------------ | -------------------------------------------------------------- |
+| 页面打开但登录失败 | 前端后端地址、端口映射、Redis 和后端日志                       |
+| 返回401或登录过期  | 重新登录；默认无操作5分钟过期                                  |
+| 无法录音           | HTTPS、麦克风权限、浏览器安全上下文                            |
+| 语音识别或合成失败 | `api.host`、对应服务端口、模型日志                             |
+| 显存不足           | `nvidia-smi`、各服务 `device_ids`、其他 GPU 进程               |
+| 模型或运行库不存在 | 挂载源路径、软链接目标、GGUF 文件、GGUF 模型目录下的`runtime/` |
+| 近况或检索暂未更新 | 新聊天是否完成、自动分析间隔、Embedding/Milvus/ES 状态         |
 
 需要单独核对基础服务时执行：
 
@@ -146,7 +125,7 @@ docker compose exec backend python -m tools.init_infrastructure
 
 该命令检查 Redis、情绪索引和 Milvus 连接，不删除数据。
 
-## 引用与致谢
+## 4.引用与致谢
 
 本项目的模型与推理实现基于以下上游项目，使用和分发时请遵循各自许可证及模型使用条款：
 
