@@ -2,8 +2,6 @@
 
 面向父母与子女的本地情感陪伴系统。父母进行自然的语音交流，子女查看家人近况、对话印象和心情回顾，管理员统一管理账号、家庭、角色、音色与提示词。
 
-语音链路：**ASR → emotion2vec → 本地 LLM → CosyVoice TTS**。FastAPI 与 SQLite 承载业务，Redis 管理登录会话，Elasticsearch 提供情绪统计，Milvus 配合本地 Embedding 检索历史记忆。前端使用 HTML、CSS 和原生 JavaScript，无需构建。
-
 ## 1.核心界面
 
 ### 账号登录
