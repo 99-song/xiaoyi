@@ -1,5 +1,18 @@
 // Extend the existing user interface and reuse its authentication and styles.
 (() => {
+    // 可视高度包含地址栏和软键盘变化；缩放时保持布局，允许用户放大阅读。
+    const viewport=window.visualViewport;
+    let viewportFrame=0;
+    function updateViewportHeight(){
+        cancelAnimationFrame(viewportFrame);
+        viewportFrame=requestAnimationFrame(()=>{
+            if(viewport&&Math.abs(viewport.scale-1)>0.01)return;
+            document.documentElement.style.setProperty('--viewport-height',`${Math.round(viewport?.height||window.innerHeight)}px`);
+        });
+    }
+    window.addEventListener('resize',updateViewportHeight,{passive:true});
+    viewport?.addEventListener('resize',updateViewportHeight,{passive:true});
+    updateViewportHeight();
     const node=(tag,text='',className='')=>{const e=document.createElement(tag);e.textContent=text;e.className=className;return e;};
     const button=(text,action,className='')=>{const e=node('button',text,className);e.type='button';e.onclick=action;return e;};
     function field(text,input) {const label=node('label',text);label.append(input);return label;}
@@ -33,15 +46,17 @@
     const memoryToolbar=node('div','','feature-toolbar');memoryToolbar.append(analyzeProfile);memories.append(memoryToolbar,memoryStatus,memoryList);
     function renderProfile(data){
         memoryList.replaceChildren();
-        if(!data.profile){memoryStatus.textContent='还没有对话印象';memoryList.append(node('p',data.message_count?'点击“整理对话印象”，了解家人在聊天中表现出的特点。':'还没有聊天内容。','feature-empty'));return;}
+        if(!data.profile){memoryStatus.textContent='还没有对话印象';memoryList.append(node('p',data.message_count?'点击“整理对话印象”，从交谈中，多了解家人的性情与习惯。':'有了交谈，这里就有了可以回看的片段。','feature-empty'));return;}
         const profile=data.profile;
         memoryStatus.textContent=`生成于 ${formatDisplayTime(data.updated_at)}`+(data.needs_update?' · 有新交流，可更新对话印象':'')+(data.refresh_failed?' · 更新失败，暂显示已保存报告':'');
         const columns=[['overall','整体印象'],['openness','对新事物的态度'],['conscientiousness','做事习惯'],['extraversion','交流方式'],['agreeableness','与人相处'],['neuroticism','面对烦心事']];
-        const report=node('div','','report-markdown report-table-wrap');
-        const table=node('table');table.className='profile-fixed-table';
-        const head=node('thead'),heading=node('tr'),body=node('tbody'),row=node('tr');
-        for(const [key,title] of columns){const th=node('th',title);th.scope='col';heading.append(th);row.append(node('td',profile.dimensions?.[key]||''));}
-        head.append(heading);body.append(row);table.append(head,body);report.append(table);memoryList.append(report);
+        const report=node('div','','profile-report-grid');
+        for(const [key,title] of columns){
+            const card=node('section','','profile-report-card');card.dataset.dimension=key;
+            card.append(node('h4',title),node('p',profile.dimensions?.[key]||'交流还不多，暂未形成清晰印象。'));
+            report.append(card);
+        }
+        memoryList.append(report);
     }
     async function loadMemories(){
         const version=++memoryVersion;memoryList.replaceChildren();
@@ -64,7 +79,7 @@
     emotions.append(tools,status,statePanel,chartDetails);
     function renderCharts(data,mode){
         charts.replaceChildren();const distribution=section('心情分布'),trend=section('心情变化');distribution.className+=' emotion-distribution-section';
-        if(!data.total){distribution.append(node('p','暂无数据','feature-empty'));trend.append(node('p','暂无数据','feature-empty'));}
+        if(!data.total){distribution.append(node('p','有了心情记录，这里便会慢慢展开。','feature-empty'));trend.append(node('p','有了心情记录，这里便会慢慢展开。','feature-empty'));}
         if(data.total){
             const items=data.distribution;
             distribution.append(createEmotionLineChart(items.map(item=>item.emotion),[{name:'出现次数',color:'#2563eb',values:items.map(item=>item.count)}],'心情分布折线图，横轴为情绪类别，纵轴为出现次数',(_,index)=>`${items[index].emotion}：${items[index].count} 次，占比 ${(100*items[index].count/Math.max(1,data.total)).toFixed(1)}%`));
@@ -72,7 +87,7 @@
             const names=[...new Set([...items.map(item=>item.emotion),...data.trend.flatMap(bucket=>bucket.distribution.map(item=>item.emotion))])];
             const lines=names.map(name=>({name,values:data.trend.map(bucket=>bucket.distribution.find(item=>item.emotion===name)?.count||0)}));
             if(labels.length)trend.append(createEmotionLineChart(labels,lines,'心情变化折线图，横轴为时间，纵轴为次数，每条线表示一种情绪'));
-            else trend.append(node('p','暂无趋势数据','feature-empty'));
+            else trend.append(node('p','再聊些日子，就能回看心情的变化。','feature-empty'));
         }
         charts.append(distribution,trend);
     }
@@ -157,6 +172,7 @@
     const loginName=node('p','','feature-help'),accountStatus=node('p','','feature-status');accountStatus.setAttribute('role','status');
     let accountVersion=0;
     const saveAccount=button('保存昵称',async()=>{
+        if(!nickname.value.trim()){accountStatus.textContent='请填写昵称';nickname.focus();return;}
         const version=accountVersion;saveAccount.disabled=true;
         try{const data=await json('/auth/me/profile',{method:'PUT',...requestBody({display_name:nickname.value.trim()})});if(version!==accountVersion||!accessToken)return;accountStatus.textContent='昵称已保存';document.getElementById('currentUsername').textContent=data.user.display_name||data.user.username;document.dispatchEvent(new CustomEvent('account-profile-updated',{detail:data.user}));}
         catch(error){if(version===accountVersion&&accessToken)accountStatus.textContent=error.message;}finally{if(version===accountVersion)saveAccount.disabled=false;}
@@ -208,6 +224,10 @@
     }};
     userProfileDialog.addEventListener('close',()=>{profileVersion++;profileTarget=null;userInfo.replaceChildren();profileName.value='';profileStatus.textContent='';});
     const nav=node('nav','','feature-nav');nav.setAttribute('aria-label','个人功能');
+    const startConversation=button('+ 新对话',()=>newChatBtn.click(),'new-chat-btn chat-new-conversation');
+    startConversation.id='chatNewConversationBtn';
+    startConversation.replaceChildren(node('span','+','new-conversation-symbol'),node('span','新对话'));
+    document.querySelector('.footer').append(startConversation);
     document.getElementById('chatArea').before(nav);
     window.familyReports={
         openProfile(parent){

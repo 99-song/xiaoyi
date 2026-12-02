@@ -4,6 +4,12 @@
  const input=document.getElementById('authUsername'),login=document.getElementById('loginAvatar');let account=null,version=0;
  login.src=avatarUrl();
  input.addEventListener('input',()=>{const number=input.value.trim();const url=avatarUrl(/^[0-9]{10}$/.test(number)?number:null);if(login.getAttribute('src')!==url)login.src=url;});
+ const password=document.getElementById('authPassword'),passwordWrap=document.createElement('div'),reveal=document.createElement('button');
+ passwordWrap.className='login-password-field';password.before(passwordWrap);passwordWrap.append(password);
+ reveal.type='button';reveal.className='login-password-reveal';reveal.textContent='显示';reveal.setAttribute('aria-label','显示密码');reveal.setAttribute('aria-pressed','false');reveal.setAttribute('aria-controls','authPassword');
+ function hidePassword(){password.type='password';reveal.textContent='显示';reveal.setAttribute('aria-label','显示密码');reveal.setAttribute('aria-pressed','false');}
+ reveal.onclick=()=>{const show=password.type==='password';password.type=show?'text':'password';reveal.textContent=show?'隐藏':'显示';reveal.setAttribute('aria-label',show?'隐藏密码':'显示密码');reveal.setAttribute('aria-pressed',String(show));};
+ passwordWrap.append(reveal);document.getElementById('authForm').addEventListener('submit',hidePassword);document.addEventListener('visibilitychange',()=>{if(document.hidden)hidePassword();});
  const parentAvatar=image(null,'header-avatar'),adminAvatar=image(null,'header-avatar'),childAvatar=image(null,'header-avatar');
  for(const [anchor,img] of [[document.getElementById('currentUsername'),parentAvatar],[document.getElementById('adminUsername'),adminAvatar],[document.querySelector('.family-identity .account-name-button'),childAvatar]]){const button=document.createElement('button');button.type='button';button.className='identity-avatar-button';button.setAttribute('aria-label','编辑个人资料');button.title='编辑个人资料';button.append(img);button.onclick=()=>window.accountProfile.open();anchor.before(button);}
  document.addEventListener('account-profile-updated',event=>{if(typeof currentAdmin!=='undefined'&&currentAdmin?.id===event.detail.id)currentAdmin={...currentAdmin,...event.detail};});
@@ -32,6 +38,6 @@
  const originalDetails=window.adminUserProfile.open;window.adminUserProfile.open=async function(id){await originalDetails(id);const number=info.querySelector('dd')?.textContent;detailAvatar.src=avatarUrl(/^[0-9]{10}$/.test(number||'')?number:null);};
  info.closest('dialog').addEventListener('close',()=>{detailAvatar.src=avatarUrl();});
  const original=enterApp;enterApp=async function(user){version++;account=user;update(user.account_number);return original(user);};
- const originalLogin=showLogin;showLogin=function(){version++;account=null;feedback.textContent=adminFeedback.textContent='';picker.value=adminPicker.value='';picker.disabled=adminPicker.disabled=reset.disabled=false;update(null);login.src=avatarUrl(/^[0-9]{10}$/.test(input.value.trim())?input.value.trim():null);return originalLogin();};
+ const originalLogin=showLogin;showLogin=function(){hidePassword();version++;account=null;feedback.textContent=adminFeedback.textContent='';picker.value=adminPicker.value='';picker.disabled=adminPicker.disabled=reset.disabled=false;update(null);login.src=avatarUrl(/^[0-9]{10}$/.test(input.value.trim())?input.value.trim():null);return originalLogin();};
  profile.addEventListener('close',()=>{feedback.textContent='';picker.value='';});
 })();

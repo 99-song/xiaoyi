@@ -149,7 +149,7 @@ def create_app() -> FastAPI:
                 await analytics.client.aclose()
             await asyncio.to_thread(redis_client.close)
 
-    app = FastAPI(title="AI Assistant", description="AI 心灵引航员", lifespan=lifespan)
+    app = FastAPI(title="小叙", description="日常陪伴与家人近况", lifespan=lifespan)
     app.state.config = config
     app.state.analytics = analytics
     app.state.companion = companion_service

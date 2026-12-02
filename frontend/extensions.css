@@ -40,8 +40,6 @@
 .feature-dialog .emotion-chart-toggle { display:inline-flex; align-items:center; gap:7px; padding:6px 10px; font-size:14px; background:white; border:1px solid #e2e8f0; }
 .emotion-chart-toggle[aria-pressed="false"] { opacity:.45; text-decoration:line-through; }
 .emotion-chart-key { display:inline-block; width:10px; height:10px; border-radius:50%; }
-.report-markdown .profile-fixed-table { min-width:1080px; table-layout:fixed; }
-.profile-fixed-table td { white-space:pre-wrap; }
 .report-markdown .emotion-fixed-table { min-width:1000px; table-layout:fixed; }
 .emotion-fixed-table td { white-space:pre-wrap; }
 .feature-status:empty { display:none; }

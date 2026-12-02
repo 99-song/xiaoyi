@@ -52,7 +52,7 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 .feature-nav button.new-chat-btn:hover { background:transparent; color:var(--primary-dark); box-shadow:inset 0 -2px var(--primary); }
 .chat-area { min-height:0; padding:38px max(40px,calc((100% - 820px)/2)) 28px; gap:28px; background:var(--canvas); }
 .message { animation:none; }
-.message.ai::before { content:'心灵引航员'; margin:0 0 9px 3px; font-size:12px; font-weight:500; color:var(--muted); }
+.message.ai::before { content:'小叙'; margin:0 0 9px 3px; font-size:12px; font-weight:500; color:var(--muted); }
 .bubble { max-width:85%; font-size:15px; line-height:1.9; padding:17px 22px; border:0; border-radius:18px; box-shadow:none; overflow-wrap:anywhere; }
 .ai .bubble { background:#f3f4f6; color:var(--text); border-radius:4px 18px 18px 18px; }
 .user .bubble { background:var(--user-bg); color:#243f72; border-radius:18px 4px 18px 18px; }

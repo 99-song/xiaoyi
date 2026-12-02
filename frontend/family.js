@@ -22,7 +22,7 @@
     function weeklyModule(activity){
         if(!activity)return null;
         const module=node('section','','family-module family-activity-module');
-        module.append(node('h3','一周交流'));
+        module.append(node('h3','这一周的交谈'));
         const stats=node('p','','family-activity-stats');
         stats.append(node('strong',String(activity.active_days)),document.createTextNode(' 天有交流'),node('span',activity.turn_count+' 轮聊天'));
         module.append(stats);
@@ -35,11 +35,11 @@
             item.setAttribute('aria-label',date+'，'+day.turn_count+'轮聊天');
             item.append(node('span',String(day.turn_count),'family-day-count'),track,node('time',date));days.append(item);
         }
-        module.append(days,node('p','统计最近7天与陪伴助手的聊天。','family-module-description'));return module;
+        module.append(days,node('p','最近7天，与小叙聊过的日常。','family-module-description'));return module;
     }
     function topicsModule(digest){
         if(!digest||(!digest.concerns?.length&&!digest.suggestion&&!digest.changes))return null;
-        const module=node('section','','family-module family-topics-module');module.append(node('h3','下次聊什么'));
+        const module=node('section','','family-module family-topics-module');module.append(node('h3','下次，聊聊这些'));
         if(digest.concerns?.length){const topics=node('ul','','family-topic-list');for(const topic of digest.concerns.slice(0,3))topics.append(node('li',topic));module.append(topics);}
         if(digest.suggestion)module.append(node('p',digest.suggestion,'family-topic-suggestion'));
         if(digest.changes){const changes=node('div','','family-topic-change');changes.append(node('span','最近的变化'),node('p',digest.changes));module.append(changes);}
@@ -50,7 +50,7 @@
         const add=button('记一次联系',()=>openContact(parent),'family-report-button');add.dataset.familyAction=parent.parent_id+'-contact';
         head.append(node('h3','联系记录'),add);module.append(head,node('p','仅自己可见 · 最近5次','family-module-description'));
         const records=parent.contacts||[];
-        if(!records.length)module.append(node('p','打过电话、见过面，都可以在这里记一下。','family-contact-empty'));
+        if(!records.length)module.append(node('p','一通电话、一次见面，都可以记在这里。','family-contact-empty'));
         else{
             const list=node('ul','','family-contact-list');
             for(const record of records){
@@ -95,7 +95,7 @@
             overview.append(node('h3','最近怎么样'));
             if(digest?.overview)overview.append(node('p',digest.overview));
             else if(parent.recent_note)overview.append(node('p',parent.recent_note));
-            else overview.append(node('p',parent.has_recent_data?'有新的聊天内容，正在整理近况。':'最近7天还没有可分享的近况。','family-muted'));
+            else overview.append(node('p',parent.has_recent_data?'有新的聊天内容，正在整理近况。':'近来还没有可分享的日常。','family-muted'));
             main.append(overview);
             main.classList.add('family-overview-single');
             const summaryModule=node('section','','family-module family-summary-module'),summaryHead=node('div','','family-summary-heading'),summaryActions=node('div','','family-summary-actions');
@@ -114,13 +114,13 @@
             const reports=node('section','','family-reports family-module family-report-module'),reportIntro=node('div','','family-report-intro');reportIntro.append(node('h3','了解家人'));
             if(!parent.share_reports)reportIntro.append(node('p','暂不能查看报告，请联系管理员。'));
             else if(!parent.report_summary)reportIntro.append(node('p','有了交流后，可在这里查看'));
-            else reportIntro.append(node('p','从聊天中了解家人的特点与心情变化。'));
+            else reportIntro.append(node('p','从言语之间，多懂家人一点。'));
             const reportActions=node('div','','family-report-actions');
             const profile=button('对话印象',()=>window.familyReports.openProfile(parent),'family-report-button');
             const mood=button('心情回顾',()=>window.familyReports.openState(parent),'family-report-button');
             profile.dataset.familyAction=parent.parent_id+'-profile';mood.dataset.familyAction=parent.parent_id+'-state';
             profile.disabled=mood.disabled=!parent.share_reports||!parent.report_summary;
-            for(const [control,description,updated] of [[profile,'聊天中表现出的特点',parent.report_summary?.profile_updated_at],[mood,'近期心情与陪伴建议',parent.report_summary?.state_updated_at]]){
+            for(const [control,description,updated] of [[profile,'言语之间的性情与习惯',parent.report_summary?.profile_updated_at],[mood,'回看心情，找到陪伴的方向',parent.report_summary?.state_updated_at]]){
                 const title=control.textContent;control.className='family-report-card';control.setAttribute('aria-label',title);
                 control.replaceChildren(node('span',title,'family-report-card-title'),node('span',description,'family-report-card-description'));
                 if(parent.share_reports&&parent.report_summary)control.append(node('time',updated?'更新于 '+formatDisplayTime(updated,'date'):'还未整理'));
@@ -226,11 +226,11 @@
                 let end;while((end=buffer.indexOf('\n\n'))>=0){const event=buffer.slice(0,end);buffer=buffer.slice(end+2);if(event.includes('event: expired')){expireSession(false);return;}const line=event.split('\n').find(x=>x.startsWith('data: '));if(line&&event.includes('event: update'))render(JSON.parse(line.slice(6)));}
             }
             throw new Error('连接已断开');
-        }catch(error){if(controller.signal.aborted||version!==generation)return;connection.textContent='正在重连近况更新…';await loadDashboard();if(version===generation)retryTimer=setTimeout(startStream,8000);}
+        }catch(error){if(controller.signal.aborted||version!==generation)return;connection.textContent='近况连接暂时中断，正在重连…';await loadDashboard();if(version===generation)retryTimer=setTimeout(startStream,8000);}
     }
     function dialog(title){const d=node('dialog','','history-dialog prompt-card feature-dialog settings-dialog companion-settings');const bar=node('div','','history-toolbar'),heading=node('h3',title);heading.id='companion-'+title;d.setAttribute('aria-labelledby',heading.id);bar.append(heading,button('关闭',()=>d.close(),'feature-close'));d.append(bar);document.body.append(d);return d;}
     const preferences=dialog('陪伴偏好'),preferenceList=node('div'),preferenceStatus=node('p','','feature-status');
-    preferences.append(node('p','聊天时告诉我你喜欢的称呼、聊天方式和话题。不想保留的，可以点“忘记”。','feature-help'),preferenceStatus,preferenceList);let preferenceVersion=0;
+    preferences.append(node('p','喜欢怎样被称呼、怎样聊天，都可以告诉小叙。不想保留的，点“忘记”即可。','feature-help'),preferenceStatus,preferenceList);let preferenceVersion=0;
     const preferenceKinds=[['address','称呼'],['communication','聊天方式'],['interest','兴趣话题'],['boundary','交流边界']];
     async function loadPreferences(){
         const version=++preferenceVersion;preferenceStatus.textContent='正在加载…';preferenceList.replaceChildren();
@@ -238,7 +238,7 @@
             const data=await api('/api/companion/preferences');if(version!==preferenceVersion||!preferences.open)return;
             preferenceStatus.textContent='';
             if(!data.preferences.length){
-                const empty=node('div','','preference-empty');empty.append(node('p','还没有记下陪伴偏好'),node('p','可以试着说：“叫我老李”“说慢一点”“我喜欢听京剧”。'),node('p','临时要求只用于当次聊天，不会长期保存。'));preferenceList.append(empty);
+                const empty=node('div','','preference-empty');empty.append(node('p','还没记下你的喜好'),node('p','可以试着说：“叫我老李”“说慢一点”“我喜欢听京剧”。'),node('p','临时要求只用于当次聊天，不会长期保存。'));preferenceList.append(empty);
             }
             for(const [kind,title] of preferenceKinds){
                 const items=data.preferences.filter(item=>(item.kind||'communication')===kind);if(!items.length)continue;
