@@ -132,12 +132,12 @@
             const watchHeading=node('h3','智能手表'),watch=button('绑定智能手表',()=>{},'family-report-button');watch.title='暂未开放';watch.disabled=true;
             const watchHead=node('div','','family-watch-heading');watchHead.append(watchHeading,watch);
             const watchMetrics=node('dl','','family-watch-metrics');
-            for(const [title,value,unit] of [['心率','72','次/分钟'],['睡眠','7小时30分',''],['睡眠质量','良好',''],['血氧','98','%']]){
+            for(const [title,value,unit] of [['心率','—',''],['睡眠','—',''],['睡眠质量','—',''],['血氧','—','']]){
                 const metric=node('div','','family-watch-metric'),reading=node('dd');
                 reading.append(node('span',value,'family-watch-value'));if(unit)reading.append(node('span',unit,'family-watch-unit'));
                 metric.append(node('dt',title),reading);watchMetrics.append(metric);
             }
-            watchSection.append(watchHead,watchMetrics);modules.append(watchSection);
+            watchSection.append(watchHead,node('p','尚未绑定手表，暂无数据。','family-module-description'),watchMetrics);modules.append(watchSection);
             if(detail.children.length>1){detail.classList.add('family-module');modules.append(detail);}
             card.open=openDetails.has(card.dataset.detail);
             for(const item of card.querySelectorAll('details'))item.open=openDetails.has(item.dataset.detail);
@@ -148,19 +148,42 @@
     const updatesDialog=node('dialog','','history-dialog prompt-card feature-dialog family-updates-dialog'),updatesHead=node('div','','history-toolbar'),updatesTitle=node('h3','近况记录');updatesTitle.id='familyUpdatesTitle';updatesDialog.setAttribute('aria-labelledby',updatesTitle.id);
     const updatesClose=button('关闭',()=>updatesDialog.close(),'feature-close');updatesClose.setAttribute('aria-label','关闭近况记录');updatesHead.append(updatesTitle,updatesClose);
     const updatesTools=node('div','','feature-toolbar'),updatesRefresh=button('整理最新近况',()=>loadUpdates(true),'feature-primary'),updatesStatus=node('p','','feature-status'),updatesList=node('div','','family-updates-list'),updatesMore=button('更早的近况',()=>loadUpdates(false,true),'family-report-button');
-    updatesStatus.setAttribute('role','status');updatesMore.hidden=true;updatesTools.append(updatesRefresh);updatesDialog.append(updatesHead,updatesTools,updatesStatus,updatesList,updatesMore);document.body.append(updatesDialog);
+    const paging=node('div','','family-updates-paging');
+    const swipeHint=node('p','左右滑动查看其他记录','family-swipe-hint');
+    const pageLabel=node('span');pageLabel.setAttribute('aria-live','polite');
+    function visibleUpdate(){
+        const left=updatesList.getBoundingClientRect().left;
+        return [...updatesList.children].reduce((closest,entry,index,entries)=>
+            Math.abs(entry.getBoundingClientRect().left-left)<Math.abs(entries[closest].getBoundingClientRect().left-left)?index:closest,0);
+    }
+    function moveUpdate(direction){
+        const entry=updatesList.children[visibleUpdate()+direction];
+        if(entry)updatesList.scrollLeft+=entry.getBoundingClientRect().left-updatesList.getBoundingClientRect().left;
+    }
+    const previousUpdate=button('上一条',()=>moveUpdate(-1),'family-report-button');
+    const nextUpdate=button('下一条',()=>moveUpdate(1),'family-report-button');
+    function updatePaging(){
+        const count=updatesList.children.length,index=visibleUpdate();
+        paging.hidden=swipeHint.hidden=count<2;
+        previousUpdate.disabled=index===0;nextUpdate.disabled=index>=count-1;
+        pageLabel.textContent=count?(`${index+1} / ${count}`):'';
+    }
+    updatePaging();
+    paging.append(previousUpdate,pageLabel,nextUpdate);
+    updatesList.addEventListener('scroll',updatePaging,{passive:true});
+    updatesStatus.setAttribute('role','status');updatesMore.hidden=true;updatesTools.append(updatesRefresh);updatesDialog.append(updatesHead,updatesTools,updatesStatus,swipeHint,updatesList,paging,updatesMore);document.body.append(updatesDialog);
     let updatesTarget=null,updatesVersion=0,updatesCursor=null;
-    function openUpdates(parent,refresh){updatesVersion++;updatesTarget=parent;updatesCursor=null;updatesList.replaceChildren();updatesMore.hidden=true;updatesTitle.textContent='近况记录 · '+(parent.remark||parent.display_name||parent.username);updatesDialog.showModal();loadUpdates(refresh);}
+    function openUpdates(parent,refresh){updatesVersion++;updatesTarget=parent;updatesCursor=null;updatesList.replaceChildren();updatePaging();updatesMore.hidden=true;updatesTitle.textContent='近况记录 · '+(parent.remark||parent.display_name||parent.username);updatesDialog.showModal();loadUpdates(refresh);}
     function appendUpdates(items){
         for(const item of items){
             if(updatesList.querySelector('[data-update-id="'+item.id+'"]'))continue;
-            const entry=node('details','','family-update-entry');entry.dataset.updateId=item.id;
-            const heading=node('summary'),date=node('time','整理于 '+formatDisplayTime(item.updated_at));heading.append(date,node('span',item.overview,'family-update-preview'));entry.append(heading);
+            const entry=node('article','','family-update-entry');entry.dataset.updateId=item.id;
+            const date=node('time','整理于 '+formatDisplayTime(item.updated_at),'family-update-date');entry.append(date);
             const content=node('div','','family-update-content');content.append(node('p',item.overview));
             if(item.concerns?.length){const topics=node('ul','','family-topic-list');for(const topic of item.concerns)topics.append(node('li',topic));content.append(topics);}
             if(item.changes)paragraph(content,'当时的变化',item.changes);
             if(item.suggestion)paragraph(content,'联系建议',item.suggestion);
-            entry.append(content);entry.open=updatesList.children.length===0;updatesList.append(entry);
+            entry.append(content);updatesList.append(entry);
         }
     }
     async function loadUpdates(refresh=false,more=false){
@@ -169,8 +192,17 @@
         try{
             const path='/api/family/links/'+target.id+'/updates'+(refresh?'/refresh':more&&updatesCursor?'?before_id='+updatesCursor:'');
             const data=await api(path,refresh?{method:'POST'}:{});if(version!==updatesVersion||!updatesDialog.open)return;
-            if(!more){updatesList.replaceChildren();updatesDialog.scrollTop=0;}appendUpdates(data.updates||[]);updatesCursor=data.next_before_id;updatesMore.hidden=!updatesCursor;
-            updatesStatus.textContent=data.message||(!updatesList.children.length?'还没有已保存的近况。点击“整理最新近况”开始保存。':'每次整理的近况都会保留，可按时间回看。');
+            if(!more){updatesList.replaceChildren();updatesDialog.scrollTop=0;updatesList.scrollLeft=0;}
+            const previousCount=updatesList.children.length;
+            appendUpdates(data.updates||[]);
+            const firstNew=updatesList.children[previousCount];
+            if(more&&firstNew)firstNew.scrollIntoView({block:'nearest',inline:'start'});
+            updatePaging();
+            updatesCursor=data.next_before_id;
+            updatesMore.hidden=!updatesCursor;
+            updatesStatus.textContent=data.message||(!updatesList.children.length?
+                '还没有已保存的近况。点击“整理最新近况”开始保存。':
+                more?(firstNew?'已加载更早的近况。':'没有更早的近况了。'):'');
             if(refresh&&data.updated)await loadDashboard();
         }catch(error){if(version===updatesVersion&&user){updatesStatus.textContent=error.message;}}
         finally{if(version===updatesVersion)updatesRefresh.disabled=updatesMore.disabled=false;}

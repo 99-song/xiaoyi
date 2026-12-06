@@ -15,6 +15,9 @@ from memory.report_retrieval import report_evidence
 
 TZ=ZoneInfo('Asia/Shanghai')
 
+class StateSourceChanged(RuntimeError):
+    """The analysis snapshot changed before it could be saved."""
+
 def explicit_text_mood(text):
     # Only direct expressions; mentioning another person's feeling is not evidence.
     patterns=(
@@ -86,7 +89,7 @@ class SessionEmotionState:
             with self.connect() as conn:
                 conn.execute('BEGIN IMMEDIATE')
                 _,current=self.source(user_id,session_id)
-                if current!=fingerprint:raise RuntimeError('分析期间会话已变化，下次重试')
+                if current!=fingerprint:raise StateSourceChanged('分析期间对话已变化，下次重试')
                 conn.execute('INSERT INTO user_emotion_state VALUES(?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET user_id=excluded.user_id,payload=excluded.payload,source_hash=excluded.source_hash,updated_at=excluded.updated_at,checked_at=excluded.checked_at',(f"user:{user_id}",user_id,json.dumps(payload,ensure_ascii=False),fingerprint,now.isoformat(),now.isoformat()))
             return self.read(user_id,session_id)
     async def label_text_moods(self,user_id=None):
@@ -131,10 +134,10 @@ class SessionEmotionState:
                         await self.analytics.sync_once()
                         synced=await self.analytics.client.post('/'+self.analytics.index+'/_refresh')
                         synced.raise_for_status()
-                except Exception as exc:logger.warning(f'[STATE] 文字心情稍后重试: {type(exc).__name__}')
+                except Exception as exc:logger.warning('[STATE] 文字心情稍后重试 | error={} | detail={}',type(exc).__name__,str(exc)[:200])
                 sessions=self.background_sessions()
             except sqlite3.Error as exc:
-                logger.warning(f'[STATE] 暂无法读取待更新会话: {type(exc).__name__}')
+                logger.warning('[STATE] 暂无法读取待更新会话 | error={} | detail={}',type(exc).__name__,str(exc)[:200])
                 await asyncio.sleep(30)
                 continue
             active={row['user_id'] for row in sessions}
@@ -143,7 +146,11 @@ class SessionEmotionState:
                 if retry_after.get(row['user_id'],datetime.min.replace(tzinfo=TZ))>datetime.now(TZ):continue
                 try:await self.refresh(row['user_id'])
                 except asyncio.CancelledError:raise
+                except StateSourceChanged:
+                    # New dialogue is expected during generation. Keep the saved
+                    # report and retry on the next poll, without a failure cooldown.
+                    logger.info('[STATE] 对话有新内容，本轮结果不保存，下轮重新整理 | user_id={}',row['user_id'])
                 except Exception as exc:
-                    logger.warning(f'[STATE] 更新失败，保留原分析并重试: {type(exc).__name__}')
+                    logger.warning('[STATE] 更新失败，保留原分析，5分钟后重试 | user_id={} | error={} | detail={}',row['user_id'],type(exc).__name__,str(exc)[:200])
                     retry_after[row['user_id']]=datetime.now(TZ)+timedelta(minutes=5)
             await asyncio.sleep(30)

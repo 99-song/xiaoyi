@@ -750,7 +750,10 @@ button,input,select,textarea { font-family:inherit; }
     <section class="auth-story" aria-label="小叙">
       <div class="story-brand"><img src="logo.png?v=4" alt=""><span>小叙</span></div>
       <div class="story-copy"><p>细碎日常，值得倾听。</p></div>
-      <img class="listening-scene" src="listening-scene.svg" alt="" aria-hidden="true">
+      <picture class="listening-art">
+        <source media="(max-width: 600px) and (orientation: portrait)" srcset="listening-scene-mobile-woodcut.webp">
+        <img class="listening-scene" src="listening-scene-desktop.webp" alt="" aria-hidden="true">
+      </picture>
 
     </section>
     <form id="authForm" class="auth-card">
@@ -817,6 +820,7 @@ button,input,select,textarea { font-family:inherit; }
                         <button id="roleGenerateBtn" class="prompt-primary" type="button">生成</button>
                     </div>
                     <textarea id="roleGeneratedOutput" class="prompt-generated-output" readonly placeholder="生成结果显示在这里，采用后替换正文"></textarea>
+                    <p id="roleGenerateStatus" class="feature-status prompt-generate-status" role="status"></p>
                     <div class="prompt-generated-actions">
                         <button id="roleGeneratedReplaceBtn" class="prompt-primary" type="button">替换正文</button>
                     </div>
@@ -877,6 +881,7 @@ button,input,select,textarea { font-family:inherit; }
                         <button id="systemGenerateBtn" class="prompt-primary" type="button">生成</button>
                     </div>
                     <textarea id="systemGeneratedOutput" class="prompt-generated-output" readonly placeholder="生成结果显示在这里，采用后替换正文"></textarea>
+                    <p id="systemGenerateStatus" class="feature-status prompt-generate-status" role="status"></p>
                     <div class="prompt-generated-actions">
                         <button id="systemGeneratedReplaceBtn" class="prompt-primary" type="button">替换正文</button>
                     </div>
@@ -971,6 +976,7 @@ button,input,select,textarea { font-family:inherit; }
             </button>
         </div>
 
+        <div id="micRecovery" class="mic-recovery" hidden><p id="micHelp" role="status"></p><button id="micRetry" type="button" class="family-report-button">重试麦克风</button></div>
         <div class="status" id="status" role="status" aria-live="polite">按住麦克风开始</div>
       </div>
     </div>
@@ -1094,7 +1100,7 @@ async function enterApp(user) {
     }
     document.getElementById('adminPanel').style.display = 'none';
     document.getElementById('mainLayout').style.display = 'flex';
-    await initAudio();
+    void initAudio();
     await loadSessions();
 }
 
@@ -1555,28 +1561,40 @@ function applyAsrResult() {
     textInput.value = result;
 }
 
+const promptSelectionRevision={role:0,system:0};
+
 async function generatePromptWithLlm(category) {
-    const isRole = category === 'role';
-    const descriptionInput = document.getElementById(isRole ? 'roleGenerateDescription' : 'systemGenerateDescription');
-    const outputInput = document.getElementById(isRole ? 'roleGeneratedOutput' : 'systemGeneratedOutput');
-    const button = document.getElementById(isRole ? 'roleGenerateBtn' : 'systemGenerateBtn');
-    const description = descriptionInput.value.trim();
-    if (!description) return alert('请先输入希望生成的角色或判断要求');
-    button.disabled = true;
-    button.innerText = '生成中…';
+    const descriptionInput=document.getElementById(category+'GenerateDescription');
+    const outputInput=document.getElementById(category+'GeneratedOutput');
+    const status=document.getElementById(category+'GenerateStatus');
+    const button=document.getElementById(category+'GenerateBtn');
+    const description=descriptionInput.value.trim();
+    if(description.length<2){
+        status.textContent='请填写至少两个字的编写要求';
+        descriptionInput.focus();
+        return;
+    }
+    const token=accessToken,revision=promptSelectionRevision[category];
+    const isCurrent=()=>token===accessToken&&revision===promptSelectionRevision[category];
+    button.disabled=true;
+    status.textContent='正在生成…';
     try {
-        const response = await authFetch(`${PROMPTS_API_URL}/generate`, {
+        const response=await authFetch(`${PROMPTS_API_URL}/generate`,{
             method:'POST',
             headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({description, category})
+            body:JSON.stringify({description,category})
         });
-        if (!response.ok) return alert(await readError(response));
-        const data = await response.json();
-        const generated = String(data.content || '').trim();
-        outputInput.value = generated;
+        if(!response.ok)throw new Error(await readError(response));
+        const data=await response.json();
+        if(!isCurrent())return;
+        const generated=String(data.content||'').trim();
+        if(!generated)throw new Error('未生成有效草稿，请调整要求后重试');
+        outputInput.value=generated;
+        status.textContent='草稿已生成，可预览后替换正文。';
+    } catch(error) {
+        if(isCurrent())status.textContent=error instanceof TypeError?'连接失败，请稍后重试':error.message;
     } finally {
-        button.disabled = false;
-        button.innerText = '生成';
+        button.disabled=false;
     }
 }
 
@@ -1627,6 +1645,8 @@ function renderPromptSelector(selectedType=null) {
 }
 
 function showSelectedRolePrompt() {
+    promptSelectionRevision.role++;
+    document.getElementById('roleGenerateStatus').textContent='';
     const type = document.getElementById('rolePromptTypeSelect').value;
     const item = promptDefinitions.find(promptItem => promptItem.category === 'role' && promptItem.type === type);
     const nameInput = document.getElementById('rolePromptName');
@@ -1639,6 +1659,8 @@ function showSelectedRolePrompt() {
 }
 
 function showSelectedSystemPrompt() {
+    promptSelectionRevision.system++;
+    document.getElementById('systemGenerateStatus').textContent='';
     const type = document.getElementById('systemPromptTypeSelect').value;
     const item = promptDefinitions.find(promptItem => promptItem.category === 'system' && promptItem.type === type);
     const nameInput = document.getElementById('systemPromptName');
@@ -1979,15 +2001,25 @@ function removeTyping() {
 }
 
 
+const micRecovery=document.getElementById('micRecovery');
+const micRetry=document.getElementById('micRetry');
+micRetry.onclick=initAudio;
+
 async function initAudio() {
-    const initToken=accessToken;stopInputAudio();
+    const initToken=accessToken;
+    micRecovery.hidden=true;
+    micRetry.disabled=true;
+    stopInputAudio();
+    mediaRecorder=null;
     try {
+        if(!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone unavailable');
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: { sampleRate: 16000, channelCount: 1 }
         });
         if(initToken!==accessToken||currentAccountType!=='parent'){stream.getTracks().forEach(track=>track.stop());return;}
         inputAudioStream=stream;
         mediaRecorder = new MediaRecorder(stream);
+        updateStatus('按住麦克风开始');
 
         mediaRecorder.ondataavailable = e => {
             if(e.data.size > 0) audioChunks.push(e.data);
@@ -2015,8 +2047,17 @@ async function initAudio() {
             await sendAudio(blob);
         }
     } catch(err) {
-        updateStatus('无法访问麦克风', '#ef4444');
-        console.error(err);
+        if(initToken!==accessToken)return;
+        stopInputAudio();
+        const help=!window.isSecureContext?'请用 HTTPS 地址打开小叙，再使用麦克风。':
+            err.name==='NotAllowedError'?'请在浏览器的网站权限中允许麦克风，再点重试。':
+            err.name==='NotFoundError'?'未找到麦克风。请连接麦克风后重试。':
+            '无法开启麦克风。请检查设备是否被其他应用占用，再点重试。';
+        document.getElementById('micHelp').textContent=help;
+        micRecovery.hidden=false;
+        updateStatus('麦克风不可用');
+    } finally {
+        micRetry.disabled=false;
     }
 }
 
@@ -2389,10 +2430,19 @@ recordBtn.addEventListener('pointerup', e => {
     stopRecord();
 });
 
-recordBtn.addEventListener('pointercancel', stopRecord);
+function discardRecording() {
+    if(mediaRecorder?.state!=='recording')return;
+    recordingContextVersion=-1;
+    recordingStopping=true;
+    mediaRecorder.stop();
+    recordBtn.classList.remove('recording');
+    wave.style.display='none';
+    updateStatus('录音已取消，可重新按住说话');
+}
+recordBtn.addEventListener('pointercancel',discardRecording);
 recordBtn.addEventListener('keydown',event=>{if([' ','Enter'].includes(event.key)){event.preventDefault();if(!event.repeat)startRecord();}});
 recordBtn.addEventListener('keyup',event=>{if([' ','Enter'].includes(event.key)){event.preventDefault();stopRecord();}});
-recordBtn.addEventListener('blur',stopRecord);
+recordBtn.addEventListener('blur',discardRecording);
 
 ['pointerdown', 'keydown', 'touchstart'].forEach(eventName => {
     document.addEventListener(eventName, markUserActivity, {passive:true});

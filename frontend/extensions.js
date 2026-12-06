@@ -137,6 +137,9 @@
     const scenarioWorkspace=document.getElementById('scenarioPromptWorkspace'),scenarioStatus=node('p','','feature-status');scenarioStatus.setAttribute('role','status');
     const scenarioLayout=node('div','','scenario-editor-layout'),scenarioNav=node('nav','','scenario-navigation'),scenarioEditor=node('div','','scenario-editor');
     scenarioNav.setAttribute('aria-label','场景规则');
+    const scenarioSelect=node('select','','scenario-picker');
+    scenarioSelect.setAttribute('aria-label','选择场景规则');
+    scenarioSelect.onchange=()=>selectScenario(scenarioSelect.value);
     const scenarioTitle=node('h4'),scenarioHelp=node('p','','prompt-section-description'),scenarioInput=node('textarea','','scenario-prompt-input');
     scenarioInput.id='scenarioPromptContent';scenarioInput.maxLength=16000;scenarioInput.rows=14;
     const scenarioLabel=node('label','提示词正文','config-field-label');scenarioLabel.htmlFor=scenarioInput.id;
@@ -148,12 +151,52 @@
         catch(error){if(version===promptVersion&&accessToken)scenarioStatus.textContent=error.message;}finally{if(version===promptVersion)scenarioSave.disabled=false;}
     },'prompt-save');
     const scenarioActions=node('div','','prompt-actions');scenarioActions.append(scenarioSave);
-    scenarioEditor.append(scenarioTitle,scenarioHelp,scenarioLabel,scenarioInput,scenarioActions,scenarioStatus);scenarioLayout.append(scenarioNav,scenarioEditor);
+    const scenarioAssist=node('details','','prompt-generator');
+    const assistInput=node('input');assistInput.type='text';assistInput.maxLength=2000;
+    assistInput.placeholder='例如：减少重复建议，只保留一条具体做法';
+    assistInput.setAttribute('aria-label','场景提示词编写要求');
+    const assistOutput=node('textarea','','prompt-generated-output');
+    assistOutput.readOnly=true;assistOutput.setAttribute('aria-label','生成的提示词草稿');
+    const assistStatus=node('p','','feature-status');assistStatus.setAttribute('role','status');
+    const adoptDraft=button('替换正文',()=>{scenarioInput.value=assistOutput.value;},'prompt-primary');
+    adoptDraft.disabled=true;
+    function showAssist(item){
+        assistInput.value=item.assistDescription||'';
+        assistOutput.value=item.generatedDraft||'';
+        assistStatus.textContent=item.assistStatus||'';
+        generateDraft.disabled=Boolean(item.generating);
+        assistInput.disabled=Boolean(item.generating);
+        adoptDraft.disabled=item.generating||!item.generatedDraft;
+    }
+    const generateDraft=button('生成',async()=>{
+        const description=assistInput.value.trim();
+        const item=scenarioItems.find(scene=>scene.name===activeScenario);
+        if(!item||description.length<2){assistStatus.textContent='请填写编写要求';return;}
+        const token=accessToken;
+        item.assistDescription=description;
+        item.generating=true;
+        item.assistStatus='正在生成…';
+        showAssist(item);
+        try{
+            const result=await json('/admin/prompts/generate',{method:'POST',...requestBody({description,category:item.name})});
+            item.generatedDraft=result.content;
+            item.assistStatus='';
+        }catch(error){item.assistStatus=error.message;}
+        finally{
+            item.generating=false;
+            if(token===accessToken&&scenarioItems.includes(item)&&activeScenario===item.name)showAssist(item);
+        }
+    },'prompt-primary');
+    const assistRow=node('div','','prompt-generator-row');assistRow.append(assistInput,generateDraft);
+    const assistActions=node('div','','prompt-generated-actions');assistActions.append(adoptDraft);
+    scenarioAssist.append(node('summary','辅助编写'),assistRow,assistOutput,assistActions,assistStatus);
+    scenarioEditor.append(scenarioTitle,scenarioHelp,scenarioAssist,scenarioLabel,scenarioInput,scenarioActions,scenarioStatus);scenarioLayout.append(scenarioNav,scenarioSelect,scenarioEditor);
     scenarioWorkspace.append(node('p','修改后用于后续对话和报告，已有报告保持不变。','prompt-section-description'),scenarioLayout);
     let scenarioItems=[],activeScenario=null,promptVersion=0;
     function selectScenario(name){
-        const previous=scenarioItems.find(item=>item.name===activeScenario);if(previous)previous.draft=scenarioInput.value;
+        const previous=scenarioItems.find(item=>item.name===activeScenario);if(previous){previous.draft=scenarioInput.value;previous.assistDescription=assistInput.value;}
         const item=scenarioItems.find(item=>item.name===name);if(!item)return;
+        showAssist(item);scenarioSelect.value=name;
         activeScenario=name;scenarioTitle.textContent=item.title;scenarioHelp.textContent=item.description;scenarioInput.value=item.draft??item.content;scenarioStatus.textContent='';
         for(const button of scenarioNav.children)button.setAttribute('aria-pressed',String(button.dataset.scenario===name));
     }
@@ -161,8 +204,8 @@
         if(event.detail!=='scenario'||scenarioItems.length)return;const version=++promptVersion;scenarioStatus.textContent='正在加载…';scenarioSave.disabled=true;
         try{
             const data=await json('/admin/scenario-prompts');if(version!==promptVersion||!accessToken)return;
-            scenarioItems=data.prompts;scenarioNav.replaceChildren();
-            for(const item of scenarioItems){const tab=button(item.title,()=>selectScenario(item.name));tab.dataset.scenario=item.name;scenarioNav.append(tab);}
+            scenarioItems=data.prompts;scenarioNav.replaceChildren();scenarioSelect.replaceChildren();
+            for(const item of scenarioItems){const tab=button(item.title,()=>selectScenario(item.name));tab.dataset.scenario=item.name;scenarioNav.append(tab);const option=node('option',item.title);option.value=item.name;scenarioSelect.append(option);}
             selectScenario(scenarioItems[0]?.name);
         }catch(error){if(version===promptVersion&&accessToken)scenarioStatus.textContent=error.message;}
         finally{if(version===promptVersion)scenarioSave.disabled=!scenarioItems.length;}
@@ -245,5 +288,5 @@
         },
         closeAll(){memories.close();emotions.close();}
     };
-    new MutationObserver(()=>{if(!accessToken){memories.close();emotions.close();accountDialog.close();userProfileDialog.close();settingsVersion++;promptVersion++;scenarioItems=[];activeScenario=null;scenarioNav.replaceChildren();scenarioInput.value='';scenarioTitle.textContent='';scenarioHelp.textContent='';scenarioStatus.textContent='';memoryStatus.textContent='';status.textContent='';settingsStatus.textContent='';minutes.value='';}}).observe(document.getElementById('authOverlay'),{attributes:true});
+    new MutationObserver(()=>{if(!accessToken){memories.close();emotions.close();accountDialog.close();userProfileDialog.close();settingsVersion++;promptVersion++;scenarioSelect.replaceChildren();assistInput.value=assistOutput.value=assistStatus.textContent='';scenarioAssist.open=false;scenarioItems=[];activeScenario=null;scenarioNav.replaceChildren();scenarioInput.value='';scenarioTitle.textContent='';scenarioHelp.textContent='';scenarioStatus.textContent='';memoryStatus.textContent='';status.textContent='';settingsStatus.textContent='';minutes.value='';}}).observe(document.getElementById('authOverlay'),{attributes:true});
 })();

@@ -59,7 +59,7 @@ class VoicePromptAssignmentRequest(BaseModel):
 
 class PromptGenerateRequest(BaseModel):
     description: str = Field(..., min_length=2, max_length=2000)
-    category: str = Field(..., pattern="^(role|system)$")
+    category: str = Field(..., pattern="^(role|system|companion|profile|state|family|text_mood)$")
 
 
 def create_admin_router(auth_manager, session_manager, prompt_manager, voice_prompt_manager, asr_service, config, require_admin: Callable) -> APIRouter:
@@ -394,6 +394,18 @@ def create_admin_router(auth_manager, session_manager, prompt_manager, voice_pro
             task = (
                 "为语音陪伴系统编写情绪感知与回应规则。结合用户原话、历史和声音线索选择倾听、回应感受、轻松互动或实际帮助，用户明确表达优先。"
                 "声音标签不是心理结论，避免诊断和无依据推测。规则应约束陪伴策略和与回复一致的语气，不要求额外模型调用，不自定义输出JSON、表格或情绪评分；应用统一生成reply、strategy、voice_style等字段。"
+            )
+        scene_purposes = {
+            "companion": "日常陪伴的语气、节奏与边界",
+            "profile": "根据真实交流整理对话印象，避免诊断和人格评分",
+            "state": "根据时间和已有统计回顾心情，区分语音识别和文字表达",
+            "family": "整理可分享的家人近况及联系建议，保护隐私",
+            "text_mood": "仅按用户明确的文字表达判断心情，不猜测心理状态",
+        }
+        if payload.category in scene_purposes:
+            task = (
+                f"按管理员的要求编写场景提示词。用途：{scene_purposes[payload.category]}。"
+                "规则应简短、具体，不改变应用规定的输出字段，不编造事实。"
             )
         request_body = {
             "system_prompt": task + "只输出最终提示词正文，不要解释，不要使用 Markdown 代码块。",
