@@ -113,4 +113,4 @@ docker compose logs --tail=100 backend asr llm tts emotion embedding
 - [emotion2vec](https://github.com/ddlBoJack/emotion2vec)：情绪识别。
 - [CosyVoice](https://github.com/QwenAudio/CosyVoice)：语音合成。
 - [Qwen3-Embedding](https://github.com/QwenLM/Qwen3-Embedding)：语义向量。
-- [Qwen3.8-27B-Q4_K_M-GGUF](https://www.modelscope.cn/models/Abiray/Qwen3.8-27B-Q4_K_M-GGUF)：使用的 GGUF 量化模型。
+- [Qwen3.8-27B-Q4_K_M-GGUF](https://www.modelscope.cn/models/Abiray/Qwen3.8-27B-Q4_K_M-GGUF)：GGUF 量化模型。
